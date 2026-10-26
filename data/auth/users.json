@@ -1,0 +1,17 @@
+{
+  "9b5d2841-5edf-49ed-99b2-62829f203c5e": {
+    "id": "9b5d2841-5edf-49ed-99b2-62829f203c5e",
+    "firstName": "Env",
+    "lastName": "Check",
+    "dateOfBirth": "2000-01-01",
+    "email": "env-root-check-1792998921481@example.com",
+    "passwordHash": "315798c1b829b0cad886db464b120d7c023ad50f0a6ffd0bd04ce9aec6f0552afb4a72f5ad5435a37d915ca5998a7952ee713a59427bcfb1b4b6f98d20bd94dc",
+    "passwordSalt": "aad2da0f8c215b8cb1015a305ed2fce2",
+    "profilePictureFilename": "profile-9b5d2841-5edf-49ed-99b2-62829f203c5e.png",
+    "declarationAccepted": true,
+    "createdAt": "2026-10-26T07:15:21.608Z",
+    "lastLoginAt": null,
+    "loginCount": 0,
+    "role": "user"
+  }
+}

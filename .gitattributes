@@ -1,0 +1,2 @@
+Chat[[:space:]]Model/models/*.gguf filter=lfs diff=lfs merge=lfs -text
+Chat[[:space:]]Model/datasets/user_contributed/CAD_Query[[:space:]]_DATASET.jsonl filter=lfs diff=lfs merge=lfs -text

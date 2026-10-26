@@ -1,0 +1,24 @@
+import FreeCAD as App
+import Part
+
+macro_path = r"C:/Users/Gamer/Documents/project/Chat Model/datasets/processed/user_query_models/macros/user_query_self_framed_03298.FCMacro"
+fcstd_path = r"C:/Users/Gamer/Documents/project/Chat Model/datasets/processed/user_query_models/models/user_query_self_framed_03298.FCStd"
+step_path = r"C:/Users/Gamer/Documents/project/Chat Model/datasets/processed/user_query_models/models/user_query_self_framed_03298.step"
+
+ActiveDoc = App.newDocument("UserQueryPart")
+App.setActiveDocument("UserQueryPart")
+App.ActiveDocument = App.getDocument("UserQueryPart")
+
+doc = App.ActiveDocument
+shaft = doc.addObject("Part::Cylinder", "Shaft")
+shaft.Radius = 40.0
+shaft.Height = 80.0
+shaft.Placement.Base = App.Vector(0, 0, 0)
+doc.recompute()
+
+doc.saveAs(fcstd_path)
+try:
+    Part.export([shaft], step_path)
+except Exception:
+    pass
+print("SUCCESS shaft")

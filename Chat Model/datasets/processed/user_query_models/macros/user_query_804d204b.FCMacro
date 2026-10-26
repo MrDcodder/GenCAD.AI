@@ -1,0 +1,41 @@
+# Generated FreeCAD macro from user query
+# Requirements: {
+  "part_type": "block",
+  "dimensions": {
+    "width": 10.0,
+    "height": 15.0,
+    "thickness": 35.0
+  },
+  "features": {
+    "holes": {
+      "count": 1,
+      "diameters": [
+        10.0
+      ]
+    }
+  },
+  "metadata": {
+    "extraction_method": "rule_based",
+    "original_query": "Model a stepped shaft with sections of diameters 10 mm and 15 mm, lengths 35 mm and 5 mm, and an axial bore of diameter 5 mm."
+  }
+}
+
+import FreeCAD as App
+import Part
+
+# Create document
+App.newDocument("UserQueryPart")
+App.setActiveDocument("UserQueryPart")
+App.ActiveDocument = App.getDocument("UserQueryPart")
+Gui.ActiveDocument = Gui.getDocument("UserQueryPart")
+
+# Create body
+body = App.ActiveDocument.addObject('PartDesign::Body', 'Body')
+
+# Recompute and save
+App.ActiveDocument.recompute()
+
+macro_dir = r"datasets\\processed\\user_query_models\\macros"
+file_path = macro_dir + "\\" + "UserQueryPart.FCStd"
+App.ActiveDocument.saveAs(file_path)
+print("Macro executed successfully. Saved to:", file_path)

@@ -1,0 +1,375 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Chat UI</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" rel="stylesheet">
+    <link rel="stylesheet" href="style.css">
+</head>
+<body id="theme-body">
+    <div class="main-layout">
+        <!-- Sidebar -->
+        <aside class="sidebar relative panel" id="sidebar">
+            <!-- Sidebar Header -->
+            <div class="sidebar-header">
+                <div class="flex-1 flex items-center justify-center">
+                    <img src="logo.png" alt="Logo" class="h-10 w-10 logo-glow">
+                </div>
+                <button id="btn-sidebar-toggle" class="p-2 rounded hover:bg-hover transition-colors interactive-glow">
+                    <i class="fas fa-chevron-left text-lg"></i>
+                </button>
+            </div>
+
+            <!-- Sidebar Content -->
+            <div class="flex-1 flex flex-col px-3 py-4 space-y-2">
+                <!-- New Chat -->
+                <button id="btn-new-chat" class="sidebar-item w-full flex items-center justify-between p-3 rounded border border-border hover:bg-hover transition-colors sidebar-icon-only interactive-glow">
+                    <div class="flex items-center gap-3">
+                        <i class="fas fa-plus text-lg"></i>
+                        <span class="sidebar-text text-sm font-medium">New Chat</span>
+                    </div>
+                    <span class="sidebar-label text-xs text-muted-foreground">New Chat</span>
+                </button>
+
+                <!-- History -->
+                <button id="btn-history" class="sidebar-item w-full flex items-center justify-between p-3 rounded border border-border hover:bg-hover transition-colors sidebar-icon-only interactive-glow">
+                    <div class="flex items-center gap-3">
+                        <i class="fas fa-history text-lg"></i>
+                        <span class="sidebar-text text-sm font-medium">History</span>
+                    </div>
+                    <span class="sidebar-label text-xs text-muted-foreground">History</span>
+                </button>
+            </div>
+
+            <!-- User Account - Bottom Left -->
+            <div class="absolute bottom-0 left-0 right-0 px-3 pb-4 pt-4 border-t border-border panel-footer">
+                <button id="btn-account-menu" class="sidebar-item w-full flex items-center justify-between p-3 rounded border border-border hover:bg-hover transition-colors sidebar-icon-only interactive-glow">
+                    <div class="flex items-center gap-3">
+                        <i class="fas fa-user text-lg"></i>
+                        <span class="sidebar-text text-sm font-medium">Account</span>
+                    </div>
+                    <span class="sidebar-label text-xs text-muted-foreground">Sign Up</span>
+                </button>
+            </div>
+        </aside>
+
+        <!-- Main Content -->
+        <div class="main-content panel">
+            <!-- Header -->
+            <header class="header panel-header">
+                <div class="flex-1"></div>
+                <div class="flex items-center gap-2">
+                    <!-- Navigation to Assembly Viewer -->
+                    <a href="http://localhost:3000" class="p-2 rounded hover:bg-hover transition-colors flex items-center gap-2 interactive-glow" title="Open Assembly Viewer">
+                        <i class="fas fa-cube text-lg"></i>
+                        <span class="text-sm font-medium hidden sm:inline">Assembly Viewer</span>
+                    </a>
+                    <!-- Theme Toggle -->
+                    <button id="btn-theme-toggle" class="theme-toggle p-1 hover:bg-hover transition-colors interactive-glow" title="Toggle theme">
+                        <i class="fas fa-moon" id="icon-theme"></i>
+                    </button>
+                    <button id="btn-close-chat" class="p-2 rounded hover:bg-hover transition-colors interactive-glow">
+                        <i class="fas fa-times text-lg"></i>
+                    </button>
+                </div>
+            </header>
+
+            <!-- Chat Messages Area -->
+            <div class="chat-area panel-body" id="chat-messages">
+                <div class="empty-state">
+                    <i class="fas fa-comments text-4xl mb-4 opacity-30"></i>
+                    <p class="text-muted-foreground">No messages yet</p>
+                    <p class="text-xs text-muted-foreground mt-1">Start a new chat to begin</p>
+                </div>
+            </div>
+
+            <!-- Input Bar -->
+            <div class="input-area panel-footer" id="input-bar">
+                <!-- Normal mode -->
+                <div id="input-normal" class="input-normal">
+                    <button id="btn-attach" class="input-btn p-2 rounded hover:bg-hover transition-colors interactive-glow flex-shrink-0">
+                        <i class="fas fa-paperclip text-lg"></i>
+                    </button>
+                    <!-- Attach Dropdown Menu -->
+                    <div id="attach-dropdown" class="z-50">
+                        <div class="dropdown-header">
+                            <i class="fas fa-paperclip text-sm opacity-60"></i>
+                            <span>Attachments</span>
+                        </div>
+                        <div class="dropdown-divider"></div>
+                        <button class="dropdown-item" onclick="uploadCADFile()">
+                            <div class="dropdown-item-icon">
+                                <i class="fas fa-cube"></i>
+                            </div>
+                            <div class="dropdown-item-text">
+                                <span class="dropdown-item-label">CAD File</span>
+                                <span class="dropdown-item-hint">.stp, .step, .igs, .iges, .stl, .obj, .3mf</span>
+                            </div>
+                        </button>
+                        <button class="dropdown-item" onclick="uploadImage()">
+                            <div class="dropdown-item-icon">
+                                <i class="fas fa-image"></i>
+                            </div>
+                            <div class="dropdown-item-text">
+                                <span class="dropdown-item-label">Image</span>
+                                <span class="dropdown-item-hint">.jpeg, .jpg, .png</span>
+                            </div>
+                        </button>
+                    </div>
+
+                    <button id="btn-voice" class="input-btn p-2 rounded hover:bg-hover transition-colors interactive-glow flex-shrink-0">
+                        <i id="voice-icon" class="fas fa-microphone text-lg"></i>
+                    </button>
+
+                    <div class="input-container-wrapper">
+                        <div class="input-container panel-input">
+                            <textarea placeholder="Ask Grok..." id="txt-chat-input" rows="1"></textarea>
+                        </div>
+                    </div>
+
+                    <button id="btn-send" class="input-btn p-2 rounded hover:bg-hover transition-colors interactive-glow flex-shrink-0">
+                        <i class="fas fa-paper-plane text-lg"></i>
+                    </button>
+                </div>
+            </div>
+
+            <script>
+                // Toggle attach dropdown visibility
+                function toggleAttachMenu() {
+                    const dropdown = document.getElementById('attach-dropdown');
+                    dropdown.classList.toggle('visible');
+                }
+
+                // Close dropdown when clicking outside
+                document.addEventListener('click', (e) => {
+                    const dropdown = document.getElementById('attach-dropdown');
+                    const attachBtn = document.getElementById('btn-attach');
+                    if (!dropdown.contains(e.target) && !attachBtn.contains(e.target)) {
+                        dropdown.classList.remove('visible');
+                    }
+                });
+
+                // Upload CAD file
+                function uploadCADFile() {
+                    const input = document.createElement('input');
+                    input.type = 'file';
+                    input.accept = '.stp,.step,.igs,.iges,.stl,.obj,.3mf';
+                    input.onchange = (e) => {
+                        const file = e.target.files[0];
+                        if (file) {
+                            const message = {
+                                content: `📎 ${file.name}`,
+                                isUser: true,
+                                timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+                            };
+                            addMessage(message);
+                        }
+                        toggleAttachMenu();
+                    };
+                    input.click();
+                }
+
+                // Upload image
+                function uploadImage() {
+                    const input = document.createElement('input');
+                    input.type = 'file';
+                    input.accept = '.jpeg,.jpg,.png';
+                    input.onchange = (e) => {
+                        const file = e.target.files[0];
+                        if (file) {
+                            const reader = new FileReader();
+                            reader.onload = (ev) => {
+                                const message = {
+                                    content: '',
+                                    isUser: true,
+                                    timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+                                    imageUrl: ev.target.result
+                                };
+                                addMessage(message);
+                            };
+                            reader.readAsDataURL(file);
+                        }
+                        toggleAttachMenu();
+                    };
+                    input.click();
+                }
+
+                // Add message to chat
+                function addMessage(message) {
+                    const chatMessages = document.getElementById('chat-messages');
+                    const messageDiv = document.createElement('div');
+                    messageDiv.className = `message ${message.isUser ? 'user-message' : 'ai-message'} fade-in`;
+                    messageDiv.innerHTML = `
+                        <div class="message-content">
+                            ${message.content ? `<p>${message.content}</p>` : ''}
+                            ${message.imageUrl ? `<img src="${message.imageUrl}" class="max-w-full rounded mt-2" />` : ''}
+                        </div>
+                        <div class="message-meta">${message.timestamp}</div>
+                    `;
+                    chatMessages.appendChild(messageDiv);
+                    chatMessages.scrollTop = chatMessages.scrollHeight;
+                }
+
+                // Initialize entrance animations
+                document.addEventListener('DOMContentLoaded', () => {
+                    document.querySelectorAll('.panel').forEach((panel, i) => {
+                        panel.style.animationDelay = `${i * 100}ms`;
+                        panel.classList.add('animate-fade-in');
+                    });
+                });
+            </script>
+        </div>
+    </div>
+
+    <!-- User Menu -->
+    <div id="user-menu" class="fixed inset-0 bg-background/80 backdrop-blur-sm hidden z-50 flex items-end justify-end p-4">
+        <div class="bg-card p-4 rounded-lg w-48 space-y-2 panel panel-popover animate-slide-in">
+            <button id="btn-signup" class="w-full flex items-center justify-start p-2 rounded hover:bg-hover transition-colors mb-2 interactive-glow">
+                <i class="fas fa-user"></i>
+                <span class="ml-3">Sign Up</span>
+            </button>
+            <button id="btn-settings" class="w-full flex items-center justify-start p-2 rounded hover:bg-hover transition-colors interactive-glow">
+                <i class="fas fa-cog"></i>
+                <span class="ml-3">Settings</span>
+            </button>
+        </div>
+    </div>
+
+    <script>
+        // State management
+        let isSidebarOpen = true;
+        let isUserMenuOpen = false;
+        let isDarkTheme = true;
+
+        // DOM elements
+        const elSidebar = document.getElementById('sidebar');
+        const btnSidebarToggle = document.getElementById('btn-sidebar-toggle');
+        const btnAccountMenu = document.getElementById('btn-account-menu');
+        const elUserMenu = document.getElementById('user-menu');
+        const btnThemeToggle = document.getElementById('btn-theme-toggle');
+        const iconTheme = document.getElementById('icon-theme');
+        const btnCloseChat = document.getElementById('btn-close-chat');
+        const txtChatInput = document.getElementById('txt-chat-input');
+        const btnAttach = document.getElementById('btn-attach');
+        const btnSignup = document.getElementById('btn-signup');
+        const btnSettings = document.getElementById('btn-settings');
+        const btnSend = document.getElementById('btn-send');
+
+        // Event listeners
+        btnSidebarToggle.addEventListener('click', toggleSidebar);
+        btnAccountMenu.addEventListener('click', toggleUserMenu);
+        btnThemeToggle.addEventListener('click', toggleTheme);
+        btnCloseChat.addEventListener('click', () => {
+            alert('Chat closed');
+        });
+        
+        // Interactive glow effects
+        document.querySelectorAll('.interactive-glow').forEach(el => {
+            el.addEventListener('mousedown', () => el.classList.add('active-glow'));
+            el.addEventListener('mouseup', () => el.classList.remove('active-glow'));
+            el.addEventListener('mouseleave', () => el.classList.remove('active-glow'));
+        });
+
+        // Input focus glow
+        txtChatInput.addEventListener('focus', () => {
+            txtChatInput.closest('.input-container').classList.add('focused-glow');
+        });
+        txtChatInput.addEventListener('blur', () => {
+            txtChatInput.closest('.input-container').classList.remove('focused-glow');
+        });
+
+        // Auto-resize textarea
+        txtChatInput.addEventListener('input', () => {
+            txtChatInput.style.height = 'auto';
+            txtChatInput.style.height = Math.min(txtChatInput.scrollHeight, 150) + 'px';
+        });
+
+        // Send on Enter (Shift+Enter for new line)
+        txtChatInput.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter' && !e.shiftKey) {
+                e.preventDefault();
+                btnSend.click();
+            }
+        });
+
+        btnAttach.addEventListener('click', () => {
+            toggleAttachMenu();
+        });
+        btnSignup.addEventListener('click', () => {
+            alert('Sign up functionality coming soon!');
+            toggleUserMenu();
+        });
+        btnSettings.addEventListener('click', () => {
+            alert('Settings functionality coming soon!');
+            toggleUserMenu();
+        });
+        btnSend.addEventListener('click', () => {
+            const inputValue = txtChatInput.value.trim();
+            if (!inputValue) return;
+            alert(`Message sent: "${inputValue}"`);
+            txtChatInput.value = '';
+            txtChatInput.style.height = 'auto';
+        });
+
+        // Functions
+        function toggleSidebar() {
+            isSidebarOpen = !isSidebarOpen;
+            if (isSidebarOpen) {
+                elSidebar.classList.remove('collapsed');
+            } else {
+                elSidebar.classList.add('collapsed');
+            }
+        }
+
+        function toggleUserMenu() {
+            isUserMenuOpen = !isUserMenuOpen;
+            elUserMenu.classList.toggle('hidden', !isUserMenuOpen);
+            if (isUserMenuOpen) {
+                elUserMenu.querySelector('.panel-popover').classList.add('animate-slide-in');
+            }
+        }
+
+        function toggleTheme() {
+            isDarkTheme = !isDarkTheme;
+            document.documentElement.classList.toggle('dark');
+            iconTheme.classList.toggle('fa-moon');
+            iconTheme.classList.toggle('fa-sun');
+            
+            const metaThemeColor = document.querySelector('meta[name="theme-color"]');
+            if (metaThemeColor) {
+                metaThemeColor.setAttribute('content', isDarkTheme ? '#0d0f12' : '#ffffff');
+            }
+        }
+
+        // Close menus when clicking outside
+        document.addEventListener('click', (e) => {
+            if (!elUserMenu.contains(e.target) && !btnAccountMenu.contains(e.target)) {
+                elUserMenu.classList.add('hidden');
+                isUserMenuOpen = false;
+            }
+        });
+
+        // Prevent closing when clicking inside menus
+        elUserMenu.addEventListener('click', (e) => e.stopPropagation());
+        
+        // Handle escape key
+        document.addEventListener('keydown', (e) => {
+            if (e.key === 'Escape') {
+                if (isUserMenuOpen) {
+                    toggleUserMenu();
+                }
+            }
+        });
+
+        // Entrance animations
+        document.addEventListener('DOMContentLoaded', () => {
+            document.querySelectorAll('.panel').forEach((panel, i) => {
+                panel.style.animationDelay = `${i * 100}ms`;
+                panel.classList.add('animate-fade-in');
+            });
+        });
+    </script>
+</body>
+</html>

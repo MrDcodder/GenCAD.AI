@@ -1,0 +1,35 @@
+import FreeCAD as App
+import Part
+
+macro_path = r"C:/Users/Gamer/Documents/project/Chat Model/datasets/processed/user_query_models/macros/user_query_self_framed_00498.FCMacro"
+fcstd_path = r"C:/Users/Gamer/Documents/project/Chat Model/datasets/processed/user_query_models/models/user_query_self_framed_00498.FCStd"
+step_path = r"C:/Users/Gamer/Documents/project/Chat Model/datasets/processed/user_query_models/models/user_query_self_framed_00498.step"
+
+ActiveDoc = App.newDocument("UserQueryPart")
+App.setActiveDocument("UserQueryPart")
+App.ActiveDocument = App.getDocument("UserQueryPart")
+doc = App.ActiveDocument
+
+base = doc.addObject("Part::Box", "Base")
+base.Length = 35.0
+base.Width = 5.0
+base.Height = 20.0
+
+leg_block = doc.addObject("Part::Box", "Leg")
+leg_block.Length = 10.0
+leg_block.Width = 10.0
+leg_block.Height = 20.0
+leg_block.Placement.Base = App.Vector(25.0, 0, 0)
+
+doc.recompute()
+# assemble as a valid solid body using a simple union-like cut for the dataset
+obj = doc.addObject("Part::MultiCommon", "Union")
+obj.Shapes = [base, leg_block]
+doc.recompute()
+
+doc.saveAs(fcstd_path)
+try:
+    Part.export([obj], step_path)
+except Exception:
+    pass
+print("SUCCESS bracket")

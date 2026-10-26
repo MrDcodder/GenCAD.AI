@@ -1,0 +1,24 @@
+Option Explicit
+
+' SolidWorks Macro: L bracket 60x80
+' Generated from prompt
+
+Dim swApp As SldWorks.SldWorks
+Dim swModel As SldWorks.ModelDoc2
+Dim swPart As SldWorks.PartDoc
+Dim swSketch As SldWorks.Sketch
+Dim swFeat As SldWorks.Feature
+Dim boolstatus As Boolean
+Dim vSkLines As Variant
+
+Sub main()
+    Set swApp = Application.SldWorks
+    Set swModel = swApp.NewDocument("C:\ProgramData\SOLIDWORKS\SOLIDWORKS 2024\templates\Part.prtdot", 0, 0, 0)
+    Set swPart = swModel
+    
+    ' TODO: Implement from prompt: L bracket 60x80
+    ' Parameters: {"width": 60, "height": 80, "thickness": 8}
+    
+    swModel.SaveAs3 "custom_part.sldprt", 0, 0
+    swApp.CloseDoc "custom_part"
+End Sub

@@ -1,0 +1,29 @@
+{
+  "chat": {
+    "activeSessionId": "active",
+    "sessions": {
+      "active": {
+        "id": "active",
+        "messages": [
+          {
+            "id": "welcome",
+            "content": "Hello! I'm your AI assistant. How can I help you today?",
+            "role": "assistant"
+          }
+        ],
+        "draft": "",
+        "pendingReplies": 0
+      }
+    }
+  },
+  "usage": {
+    "messageCount": 0,
+    "loginCount": 0,
+    "sessionStartedAt": "2026-10-26T07:15:21.638Z",
+    "lastActiveAt": "2026-10-26T07:15:21.638Z"
+  },
+  "models": [],
+  "attachments": [],
+  "voiceNotes": [],
+  "updatedAt": "2026-10-26T07:15:21.638Z"
+}

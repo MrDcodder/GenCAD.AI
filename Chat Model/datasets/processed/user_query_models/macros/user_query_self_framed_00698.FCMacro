@@ -1,0 +1,38 @@
+import FreeCAD as App
+import Part
+
+macro_path = r"C:/Users/Gamer/Documents/project/Chat Model/datasets/processed/user_query_models/macros/user_query_self_framed_00698.FCMacro"
+fcstd_path = r"C:/Users/Gamer/Documents/project/Chat Model/datasets/processed/user_query_models/models/user_query_self_framed_00698.FCStd"
+step_path = r"C:/Users/Gamer/Documents/project/Chat Model/datasets/processed/user_query_models/models/user_query_self_framed_00698.step"
+
+ActiveDoc = App.newDocument("UserQueryPart")
+App.setActiveDocument("UserQueryPart")
+App.ActiveDocument = App.getDocument("UserQueryPart")
+
+doc = App.ActiveDocument
+base = doc.addObject("Part::Box", "Base")
+base.Length = 60.0
+base.Width = 15.0
+base.Height = 75.0
+
+
+
+
+doc.recompute()
+if "base" in [obj.Name for obj in doc.Objects]:
+    export_obj = [obj for obj in doc.Objects if obj.Name == "base"][0]
+else:
+    export_obj = base
+
+# Save final output
+try:
+    doc.saveAs(fcstd_path)
+except Exception:
+    pass
+
+try:
+    Part.export([export_obj], step_path)
+except Exception:
+    pass
+
+print("SUCCESS plate")

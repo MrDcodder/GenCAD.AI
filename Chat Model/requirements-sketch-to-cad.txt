@@ -1,0 +1,2 @@
+# Optional dependencies for the vendored sketch-to-cad vectorizer.
+-r vendor/sketch-to-cad/requirements.txt

@@ -1,0 +1,34 @@
+# Generated FreeCAD macro from user query
+# Requirements: {
+  "part_type": "plate",
+  "dimensions": {
+    "width": 10.0,
+    "height": 8.0,
+    "thickness": 5.0
+  },
+  "features": {},
+  "metadata": {
+    "extraction_method": "rule_based",
+    "original_query": "Design a camera gimbal bracket with overall dimensions 70 \u00d7 10 \u00d7 10 mm and a nominal wall or plate thickness of 10 mm. Add a central bore of diameter 8 mm and a keyway 5 mm wide and 3 mm deep. Keep the bore axis aligned with the component's primary axis."
+  }
+}
+
+import FreeCAD as App
+import Part
+
+# Create document
+App.newDocument("UserQueryPart")
+App.setActiveDocument("UserQueryPart")
+App.ActiveDocument = App.getDocument("UserQueryPart")
+Gui.ActiveDocument = Gui.getDocument("UserQueryPart")
+
+# Create body
+body = App.ActiveDocument.addObject('PartDesign::Body', 'Body')
+
+# Recompute and save
+App.ActiveDocument.recompute()
+
+macro_dir = r"datasets\\processed\\user_query_models\\macros"
+file_path = macro_dir + "\\" + "UserQueryPart.FCStd"
+App.ActiveDocument.saveAs(file_path)
+print("Macro executed successfully. Saved to:", file_path)

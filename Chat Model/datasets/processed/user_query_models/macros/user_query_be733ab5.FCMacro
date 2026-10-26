@@ -1,0 +1,43 @@
+# Generated FreeCAD macro from user query
+# Requirements: {
+  "part_type": "plate",
+  "dimensions": {
+    "width": 20.0,
+    "height": 10.0,
+    "thickness": 5.0
+  },
+  "features": {
+    "holes": {
+      "count": 3,
+      "diameters": [
+        10.0,
+        20.0,
+        10.0
+      ]
+    }
+  },
+  "metadata": {
+    "extraction_method": "rule_based",
+    "original_query": "Create a panel connector measuring 35 \u00d7 5 \u00d7 20 mm, with a centered through-hole of diameter 10 mm and 2 mounting holes of the same diameter."
+  }
+}
+
+import FreeCAD as App
+import Part
+
+# Create document
+App.newDocument("UserQueryPart")
+App.setActiveDocument("UserQueryPart")
+App.ActiveDocument = App.getDocument("UserQueryPart")
+Gui.ActiveDocument = Gui.getDocument("UserQueryPart")
+
+# Create body
+body = App.ActiveDocument.addObject('PartDesign::Body', 'Body')
+
+# Recompute and save
+App.ActiveDocument.recompute()
+
+macro_dir = r"datasets\\processed\\user_query_models\\macros"
+file_path = macro_dir + "\\" + "UserQueryPart.FCStd"
+App.ActiveDocument.saveAs(file_path)
+print("Macro executed successfully. Saved to:", file_path)

@@ -1,0 +1,197 @@
+"""Batch worker for validating synthetic CAD dataset records in FreeCAD."""
+
+import json
+import os
+import re
+import traceback
+
+import FreeCAD as App
+import Part
+import Sketcher
+
+
+input_path = os.environ.get("CAD_DATASET_INPUT")
+output_dir = os.environ.get("CAD_DATASET_OUTPUT")
+result_path = os.environ.get("CAD_DATASET_RESULTS")
+if not input_path or not output_dir or not result_path:
+    raise RuntimeError("Set CAD_DATASET_INPUT, CAD_DATASET_OUTPUT, and CAD_DATASET_RESULTS")
+
+os.makedirs(output_dir, exist_ok=True)
+os.makedirs(os.path.dirname(os.path.abspath(result_path)), exist_ok=True)
+
+def safe_name(value):
+    return re.sub(r"[^A-Za-z0-9_-]+", "_", value)
+
+def close_document(doc):
+    try:
+        App.closeDocument(doc.Name)
+    except Exception:
+        pass
+
+def write_preview_svg(shape, path, canvas_width=720, canvas_height=520):
+    vertices, facets = shape.tessellate(0.5)
+    if not vertices or not facets:
+        raise RuntimeError("CAD shape tessellation returned no triangles")
+
+    projected = []
+    for vertex in vertices:
+        projected.append((0.8660254 * (vertex.x - vertex.y), 0.5 * (vertex.x + vertex.y) - vertex.z))
+    min_x = min(point[0] for point in projected)
+    max_x = max(point[0] for point in projected)
+    min_y = min(point[1] for point in projected)
+    max_y = max(point[1] for point in projected)
+    span_x = max(max_x - min_x, 1e-9)
+    span_y = max(max_y - min_y, 1e-9)
+    scale = min((canvas_width - 40.0) / span_x, (canvas_height - 40.0) / span_y)
+
+    def svg_point(index):
+        x, y = projected[index]
+        sx = (x - min_x) * scale + 20.0
+        sy = canvas_height - ((y - min_y) * scale + 20.0)
+        return "%.2f,%.2f" % (sx, sy)
+
+    triangle_data = []
+    for facet in facets:
+        depth = sum(vertices[index].z for index in facet) / float(len(facet))
+        triangle_data.append((depth, facet))
+    triangle_data.sort(key=lambda item: item[0])
+
+    with open(path, "w", encoding="utf-8") as svg:
+        svg.write('<svg xmlns="http://www.w3.org/2000/svg" width="%d" height="%d" viewBox="0 0 %d %d">\n' % (canvas_width, canvas_height, canvas_width, canvas_height))
+        svg.write('<rect width="100%%" height="100%%" fill="#f7f9fb"/>\n')
+        for _depth, facet in triangle_data:
+            points = " ".join(svg_point(index) for index in facet)
+            svg.write('<polygon points="%s" fill="#a9c9df" stroke="#30495d" stroke-width="0.7"/>\n' % points)
+        svg.write('</svg>\n')
+
+def process_record(record):
+    record_id = record["id"]
+    doc = None
+    result = {"id": record_id, "cad_kernel_validation": "failed", "checks": {}, "files": {}, "render_status": "unavailable"}
+    try:
+        requirements = record["requirements"]
+        dimensions = requirements["dimensions"]
+        part_type = requirements.get("part_type", "plate")
+        if part_type == "shaft":
+            diameter = float(dimensions["diameter"])
+            width = height = diameter
+            thickness = float(dimensions["length"])
+        else:
+            width = float(dimensions["width"])
+            height = float(dimensions["height"])
+            thickness = float(dimensions["thickness"])
+        holes = requirements.get("holes", {})
+        doc_name = safe_name("Dataset_" + record_id)
+        doc = App.newDocument(doc_name)
+        body = doc.addObject("PartDesign::Body", "Body")
+
+        base_sketch = body.newObject("Sketcher::SketchObject", "SketchBase")
+        if part_type == "shaft":
+            base_sketch.addGeometry(
+                Part.Circle(App.Vector(0, 0, 0), App.Vector(0, 0, 1), diameter / 2.0),
+                False,
+            )
+        else:
+            if part_type == "bracket":
+                leg = float(dimensions["leg_width"])
+                profile = [
+                    (0.0, 0.0), (width, 0.0), (width, leg),
+                    (leg, leg), (leg, height), (0.0, height),
+                ]
+                corners = [App.Vector(x, y, 0) for x, y in profile]
+            elif part_type == "plate":
+                half_width = width / 2.0
+                half_height = height / 2.0
+                corners = [
+                    App.Vector(-half_width, -half_height, 0),
+                    App.Vector(half_width, -half_height, 0),
+                    App.Vector(half_width, half_height, 0),
+                    App.Vector(-half_width, half_height, 0),
+                ]
+            else:
+                raise ValueError("Unsupported worker part type: " + str(part_type))
+            for index in range(len(corners)):
+                base_sketch.addGeometry(Part.LineSegment(corners[index], corners[(index + 1) % len(corners)]), False)
+        pad = body.newObject("PartDesign::Pad", "Pad")
+        pad.Profile = base_sketch
+        pad.Length = thickness
+        doc.recompute()
+
+        hole_count = int(holes.get("count", 0) or 0)
+        if hole_count:
+            diameter = float(holes["diameter"])
+            hole_sketch = body.newObject("Sketcher::SketchObject", "SketchHoles")
+            hole_sketch.Placement.Base = App.Vector(0, 0, thickness)
+            for x, y in holes.get("positions", []):
+                hole_sketch.addGeometry(
+                    Part.Circle(App.Vector(float(x), float(y), 0), App.Vector(0, 0, 1), diameter / 2.0),
+                    False,
+                )
+            pocket = body.newObject("PartDesign::Pocket", "Pocket")
+            pocket.Profile = hole_sketch
+            pocket.Length = thickness
+            doc.recompute()
+            final_feature = pocket
+        else:
+            final_feature = pad
+
+        doc.recompute()
+        shape = final_feature.Shape
+        bbox = shape.BoundBox
+        expected = record["expected_geometry"]
+        measured = {
+            "width": float(bbox.XLength),
+            "height": float(bbox.YLength),
+            "depth": float(bbox.ZLength),
+            "volume_mm3": float(shape.Volume),
+            "surface_area_mm2": float(shape.Area),
+            "solid_count": len(shape.Solids),
+            "is_valid": bool(shape.isValid()),
+        }
+        checks = {
+            key: abs(measured[key] - float(expected[key])) <= max(1e-5, abs(float(expected[key])) * 1e-6)
+            for key in ("width", "height", "depth", "volume_mm3", "surface_area_mm2")
+        }
+        checks["solid_count"] = measured["solid_count"] == expected["solid_count"]
+        checks["topology"] = measured["is_valid"]
+        result["measured_geometry"] = measured
+        result["checks"] = checks
+        result["cad_kernel_validation"] = "pass" if all(checks.values()) else "fail"
+
+        stem = safe_name(record_id)
+        fcstd_path = os.path.join(output_dir, stem + ".FCStd")
+        step_path = os.path.join(output_dir, stem + ".step")
+        svg_path = os.path.join(output_dir, stem + ".svg")
+        doc.recompute()
+        doc.saveAs(fcstd_path)
+        Part.export([body], step_path)
+        result["files"] = {"fcstd": fcstd_path, "step": step_path}
+        try:
+            write_preview_svg(shape, svg_path)
+            result["files"]["preview_svg"] = svg_path
+            result["render_status"] = "pass"
+        except Exception as render_error:
+            result["render_status"] = "unavailable"
+            result["render_error"] = str(render_error)
+    except Exception as error:
+        result["error"] = str(error)
+        result["traceback"] = traceback.format_exc()
+    finally:
+        if doc is not None:
+            close_document(doc)
+    return result
+
+
+with open(input_path, "r", encoding="utf-8") as source, open(result_path, "w", encoding="utf-8") as target:
+    for line in source:
+        if not line.strip():
+            continue
+        try:
+            record = json.loads(line)
+            outcome = process_record(record)
+        except Exception as error:
+            outcome = {"id": None, "cad_kernel_validation": "failed", "error": str(error)}
+        target.write(json.dumps(outcome, sort_keys=True) + "\n")
+        target.flush()
+
+print("Dataset worker finished: " + result_path)
