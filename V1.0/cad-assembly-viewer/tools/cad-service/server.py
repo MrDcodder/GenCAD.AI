@@ -16,7 +16,9 @@ POST /convert?target=<fmt>&name=<base>&input=<fmt>
     (produces a faceted solid) or input=step/iges for a real CAD source
     (produces true analytic surfaces).
 
-Responses carry X-Cad-Filename and X-Cad-Quality headers.
+Successful responses carry the converted bytes plus X-Cad-Filename,
+X-Cad-Quality, and X-Cad-Detail headers. Errors return JSON with an "error"
+field and an appropriate 4xx/5xx status; unsupported targets use 501.
 """
 import json
 import os
@@ -24,16 +26,19 @@ import re
 import struct
 import sys
 import tempfile
+import threading
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 import Part
 import Mesh
 import importDXF
+from service_config import load_service_config
 
 FREECAD_VERSION = ".".join(App.Version()[0:3])
 MAX_BODY = 256 * 1024 * 1024
 STITCH_TOLERANCE = 1e-6
+BIND_HOST, ALLOWED_ORIGINS = load_service_config()
 
 BREP_INPUTS = {"stp", "step", "iges", "igs", "brep"}
 MESH_INPUTS = {"stl", "obj", "3mf", "ply", "ast"}
@@ -260,6 +265,12 @@ def convert(source_path, source_fmt, target, stem, workdir):
     return payload, extension, quality, extra
 
 
+CONVERSION_LOCK = threading.Lock()
+
+
+CONVERSION_LOCK = threading.Lock()
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = "cad-occt/" + FREECAD_VERSION
     protocol_version = "HTTP/1.1"
@@ -268,9 +279,11 @@ class Handler(BaseHTTPRequestHandler):
         sys.stderr.write("[cad] %s\n" % (fmt % args))
 
     def add_cors(self):
-        # The viewer runs on a different port, so the browser preflights every
-        # call. The service only ever binds to loopback.
-        self.send_header("Access-Control-Allow-Origin", "*")
+        origin = self.headers.get("Origin")
+        if origin not in ALLOWED_ORIGINS:
+            return
+        self.send_header("Access-Control-Allow-Origin", origin)
+        self.send_header("Vary", "Origin")
         self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
         self.send_header("Access-Control-Allow-Headers", "Content-Type")
         self.send_header("Access-Control-Max-Age", "600")
@@ -281,10 +294,12 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", "0")
         self.end_headers()
 
-    def send_json(self, status, payload):
+    def send_json(self, status, payload, headers=None):
         body = json.dumps(payload, indent=2).encode("utf-8")
         self.send_response(status)
         self.add_cors()
+        for name, value in (headers or {}).items():
+            self.send_header(name, value)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
@@ -364,14 +379,23 @@ class Handler(BaseHTTPRequestHandler):
                 with open(source_path, "wb") as handle:
                     handle.write(body)
 
-                payload, extension, quality, extra = convert(
-                    source_path, source_fmt, target, os.path.join(workdir, "out"), workdir
-                )
+                if not CONVERSION_LOCK.acquire(blocking=False):
+                    raise ConversionError(
+                        "CAD conversion is busy. Retry shortly.",
+                        429,
+                    )
+                try:
+                    payload, extension, quality, extra = convert(
+                        source_path, source_fmt, target, os.path.join(workdir, "out"), workdir
+                    )
+                finally:
+                    CONVERSION_LOCK.release()
             finally:
                 _cleanup(workdir)
 
         except ConversionError as exc:
-            self.send_json(exc.status, {"error": str(exc), "target": target})
+            headers = {"Retry-After": "5"} if exc.status == 429 else None
+            self.send_json(exc.status, {"error": str(exc), "target": target}, headers)
             return
         except Exception as exc:
             self.log_message("conversion failed: %s: %s", type(exc).__name__, exc)
@@ -412,9 +436,9 @@ def main():
         port = int(os.environ.get("CAD_SERVICE_PORT", "8730"))
     except ValueError:
         port = 8730
-    server = HTTPServer(("127.0.0.1", port), Handler)
+    server = HTTPServer((BIND_HOST, port), Handler)
     sys.stderr.write(
-        "[cad] FreeCAD %s conversion service on http://127.0.0.1:%d\n" % (FREECAD_VERSION, port)
+        "[cad] FreeCAD %s conversion service on %s:%d\n" % (FREECAD_VERSION, BIND_HOST, port)
     )
     sys.stderr.write("[cad] supports: %s\n" % ", ".join(sorted(TARGETS)))
     sys.stderr.write("[cad] unsupported: %s\n" % ", ".join(sorted(UNSUPPORTED)))

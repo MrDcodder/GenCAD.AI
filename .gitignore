@@ -12,3 +12,56 @@ env/
 # OS
 .DS_Store
 Thumbs.db
+
+# Local model too large for GitHub LFS
+Chat Model/models/phi-3-mini-4k-instruct.gguf
+
+# Environment and secret files
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.pfx
+*.p12
+secrets/
+credentials/
+
+# Local databases and backups
+*.db
+*.sqlite
+*.sqlite3
+*.sql
+*.sql.gz
+*.dump
+backups/
+audit.json
+
+# Chat, session, and user-specific runtime data
+chat-history*/
+chat_history*/
+.github/chat.json
+GenCAD_opencode_sess.md
+Chat Model/output.txt
+Chat Model/generated_models/
+Chat Model/datasets/processed/
+Chat Model/datasets/user_contributed/
+V1.0/cad-assembly-viewer/data/
+V1.0/cad-assembly-viewer/app/api/user/data/
+V1.0/cad-assembly-viewer/test-results/
+V1.0/cad-assembly-viewer/release/
+data/auth/
+data/users/
+
+# Frontend and build output
+node_modules/
+.next/
+dist/
+build/
+coverage/
+*.tsbuildinfo
+
+# Editor and OS state
+.vscode/
+.DS_Store
+Thumbs.db

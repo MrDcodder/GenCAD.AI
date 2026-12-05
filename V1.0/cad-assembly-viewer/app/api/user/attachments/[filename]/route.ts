@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server"
-import { getUserData, readUserFile } from "@/lib/auth/store"
+import { getAuthBackend } from "@/lib/auth/cloud-backend"
 import { getCurrentUser } from "@/lib/auth/session"
 
 export const runtime = "nodejs"
@@ -20,14 +20,15 @@ export async function GET(
     return NextResponse.json({ message: "Invalid file" }, { status: 400 })
   }
 
-  const data = await getUserData(user.id)
+  const backend = getAuthBackend()
+  const data = await backend.getUserData(user.id)
   const attachment = data.attachments.find((item) => item.filename === filename)
   if (!attachment) {
     return NextResponse.json({ message: "File not found" }, { status: 404 })
   }
 
   try {
-    const buffer = await readUserFile(user.id, "attachments", attachment.filename)
+    const buffer = await backend.readUserFile(user.id, "attachments", attachment.filename)
     return new NextResponse(new Uint8Array(buffer), {
       headers: {
         "Content-Type": attachment.mimeType || "application/octet-stream",

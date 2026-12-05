@@ -1,13 +1,17 @@
 import { NextResponse } from "next/server"
 import { clearSessionCookie, getSessionToken } from "@/lib/auth/session"
-import { deleteSession } from "@/lib/auth/store"
+import { getAuthBackend } from "@/lib/auth/cloud-backend"
+import { getCurrentUser } from "@/lib/auth/session"
+import { writeAuditEvent } from "@/lib/security/audit-log"
 
 export const runtime = "nodejs"
 
-export async function POST() {
+export async function POST(request: Request) {
   try {
     const token = await getSessionToken()
-    await deleteSession(token)
+    const user = await getCurrentUser()
+    await getAuthBackend().revokeSession(token)
+    await writeAuditEvent(request, { action: "auth.logout", outcome: "success", actorUserId: user?.id }).catch(() => undefined)
     return clearSessionCookie(NextResponse.json({ ok: true }))
   } catch (error) {
     console.error("logout failed", error)

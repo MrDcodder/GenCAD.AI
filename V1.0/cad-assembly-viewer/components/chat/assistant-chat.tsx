@@ -1,6 +1,6 @@
 "use client"
 
-import { useState, type KeyboardEvent } from "react"
+import { useEffect, useState, type KeyboardEvent } from "react"
 import {
   ArrowDown,
   ArrowUp,
@@ -44,11 +44,16 @@ const getTimestamp = () =>
   new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
 
 export function AssistantChat() {
-  const { user, signOut } = useAuth()
+  const { user, signOut, signOutEverywhere } = useAuth()
   const [isSidebarOpen, setIsSidebarOpen] = useState(true)
   const [isSearchOpen, setIsSearchOpen] = useState(false)
   const [isUserMenuOpen, setIsUserMenuOpen] = useState(false)
   const [isModelMenuOpen, setIsModelMenuOpen] = useState(false)
+  const [serviceState, setServiceState] = useState<{
+    activeMode: string
+    llm: { active: string; status: string }
+    cad: { active: string; status: string }
+  } | null>(null)
   const [inputValue, setInputValue] = useState("")
   const [messages, setMessages] = useState<ChatMessage[]>([
     {
@@ -58,6 +63,44 @@ export function AssistantChat() {
       timestamp: getTimestamp(),
     },
   ])
+
+  useEffect(() => {
+    const refreshStatus = async () => {
+      try {
+        const response = await fetch("/api/health", { cache: "no-store" })
+        if (!response.ok) return
+        const payload = (await response.json()) as {
+          activeMode?: string
+          llm?: { active?: string; status?: string }
+          cad?: { active?: string; status?: string }
+        }
+        setServiceState({
+          activeMode: payload.activeMode ?? "offline",
+          llm: {
+            active: payload.llm?.active ?? "unknown",
+            status: payload.llm?.status ?? "offline",
+          },
+          cad: {
+            active: payload.cad?.active ?? "unknown",
+            status: payload.cad?.status ?? "offline",
+          },
+        })
+      } catch {
+        setServiceState({
+          activeMode: "offline",
+          llm: { active: "unknown", status: "offline" },
+          cad: { active: "unknown", status: "offline" },
+        })
+      }
+    }
+
+    void refreshStatus()
+    const timer = window.setInterval(() => {
+      void refreshStatus()
+    }, 15000)
+
+    return () => window.clearInterval(timer)
+  }, [])
 
   const handleSendMessage = () => {
     if (!inputValue.trim()) return
@@ -204,6 +247,21 @@ export function AssistantChat() {
             </div>
           </div>
           <div className="flex shrink-0 items-center gap-2">
+            <div className="flex items-center gap-2 rounded-full border border-border bg-muted/30 px-2.5 py-1 text-[11px] font-medium text-muted-foreground">
+              <span
+                className={cn(
+                  "h-2 w-2 rounded-full",
+                  serviceState?.activeMode === "offline" ? "bg-red-500" : "bg-emerald-500",
+                )}
+              />
+              <span>
+                {serviceState?.activeMode === "offline"
+                  ? "Offline"
+                  : serviceState?.activeMode === "llm"
+                    ? "LLM local"
+                    : "CAD local"}
+              </span>
+            </div>
             <Tip label="Select model" side="top">
               <button
                 type="button"
@@ -326,6 +384,12 @@ export function AssistantChat() {
       {isUserMenuOpen && (
         <div className="fixed inset-0 z-50 flex items-end justify-end bg-background/80 p-4 backdrop-blur-sm">
           <div className="w-48 rounded-lg bg-card p-4">
+            <Tip label="Sign out everywhere" side="top">
+              <button type="button" onClick={() => void signOutEverywhere()} className="flex w-full items-center px-3 py-2 text-sm text-muted-foreground hover:bg-accent hover:text-foreground">
+                <LogOut className="mr-3 h-4 w-4" />
+                <span>Sign out everywhere</span>
+              </button>
+            </Tip>
             <Tip label="Sign out of your account" side="top">
               <button
                 type="button"

@@ -1,0 +1,81 @@
+name: Release
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - "v*"
+
+jobs:
+  windows-release:
+    name: Build Windows installer
+    runs-on: windows-latest
+    env:
+      CSC_LINK: ${{ secrets.WINDOWS_CSC_LINK }}
+      CSC_KEY_PASSWORD: ${{ secrets.WINDOWS_CSC_KEY_PASSWORD }}
+
+    defaults:
+      run:
+        working-directory: V1.0/cad-assembly-viewer
+
+    permissions:
+      contents: write
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Enable pnpm
+        run: corepack enable
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Require signing certificate for tagged releases
+        if: startsWith(github.ref, 'refs/tags/')
+        shell: pwsh
+        run: |
+          if ([string]::IsNullOrWhiteSpace($env:CSC_LINK) -or
+              [string]::IsNullOrWhiteSpace($env:CSC_KEY_PASSWORD)) {
+            throw "Tagged releases require WINDOWS_CSC_LINK and WINDOWS_CSC_KEY_PASSWORD secrets."
+          }
+
+      - name: Dependency vulnerability gate
+        run: pnpm audit:deps
+
+      - name: Unit tests
+        run: pnpm test
+
+      - name: Install Playwright browser
+        run: pnpm exec playwright install chromium
+
+      - name: Browser smoke tests
+        run: pnpm test:e2e
+
+      - name: Type-check
+        run: pnpm exec tsc --noEmit
+
+      - name: Build app
+        run: pnpm build
+
+      - name: Create desktop installer
+        run: pnpm run desktop:dist
+
+      - name: Upload installer artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: GenCAD-Windows-Installer
+          path: V1.0/cad-assembly-viewer/release/**/*
+
+      - name: Publish GitHub release
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: V1.0/cad-assembly-viewer/release/**/*
+          generate_release_notes: true

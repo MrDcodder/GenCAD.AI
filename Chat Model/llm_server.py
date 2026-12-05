@@ -8,6 +8,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 from typing import Dict, Any, List, Optional, Union
 from pathlib import Path
+import os
 import uvicorn
 import asyncio
 from contextlib import asynccontextmanager
@@ -19,13 +20,15 @@ from cad_backend_agent import CADBackendAgent
 # Global model manager
 model_manager: Optional[ModelManager] = None
 cad_backend_agent: Optional[CADBackendAgent] = None
+MODELS_DIR = Path(os.environ.get("GENCAD_MODEL_DIR", "./models")).resolve()
+OUTPUT_DIR = Path(os.environ.get("GENCAD_OUTPUT_DIR", "./generated_models")).resolve()
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     global model_manager, cad_backend_agent
-    model_manager = ModelManager("./models")
-    cad_backend_agent = CADBackendAgent(output_dir=str(Path("./generated_models").resolve()))
+    model_manager = ModelManager(str(MODELS_DIR))
+    cad_backend_agent = CADBackendAgent(output_dir=str(OUTPUT_DIR))
 
     candidate_models = list(model_manager.models_dir.glob("*.gguf"))
     priority_names = [
@@ -142,7 +145,33 @@ async def execute_cad_task(request: CADTaskRequest):
     if cad_backend_agent is None:
         raise HTTPException(500, "CAD backend agent not initialized.")
 
-    result = cad_backend_agent.execute(request.prompt, request.name)
+    requirements = None
+    if model_manager.active_model:
+        requirement_schema = {
+            "type": "object",
+            "properties": {
+                "part_type": {"type": "string"},
+                "dimensions": {"type": "object"},
+                "holes": {"type": "object"},
+                "features": {"type": "object"},
+                "material": {"type": "string"},
+                "tolerances": {"type": "object"},
+            },
+        }
+        requirement_prompt = (
+            "Extract CAD requirements from this request. "
+            "Use only values supported by the request; output valid JSON only.\n\n"
+            f"Request: {request.prompt}"
+        )
+        extracted = model_manager.generate_structured(
+            requirement_prompt,
+            requirement_schema,
+            GenerationConfig(max_tokens=800, temperature=0.1),
+        )
+        if "error" not in extracted:
+            requirements = extracted
+
+    result = cad_backend_agent.execute(request.prompt, request.name, requirements)
     if result.get("status") == "error":
         raise HTTPException(500, result)
 
@@ -223,7 +252,7 @@ async def download_model_endpoint(background_tasks: BackgroundTasks, model_name:
     
     def do_download():
         try:
-            download_model(model_name, "./models")
+            download_model(model_name, str(MODELS_DIR))
         except Exception as e:
             print(f"Download failed: {e}")
     

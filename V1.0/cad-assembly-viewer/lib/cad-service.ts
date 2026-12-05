@@ -8,9 +8,23 @@
  * The service is started automatically with the Next.js server
  * (`instrumentation.ts` → `lib/server/cad-service-autostart.ts`). This client
  * waits out the brief FreeCAD warm-up and retries once.
+ *
+ * `CAD_SERVICE_FALLBACK_URLS` is optional and kept local-first: the app tries the
+ * primary URL first, then each remote fallback in order only if the local service
+ * does not answer health checks.
  */
 
+import {
+  buildServiceCandidateList,
+  normalizeServiceBase,
+  parseServiceUrls,
+} from "./service-fallback.ts"
+
 export const CAD_SERVICE_URL = (process.env.NEXT_PUBLIC_CAD_SERVICE_URL ?? "").trim()
+export const CAD_SERVICE_FALLBACK_URLS = parseServiceUrls(
+  process.env.NEXT_PUBLIC_CAD_SERVICE_FALLBACK_URLS ?? process.env.CAD_SERVICE_FALLBACK_URLS,
+)
+export const CAD_SERVICE_URLS = buildServiceCandidateList([CAD_SERVICE_URL], CAD_SERVICE_FALLBACK_URLS)
 
 export const SERVICE_NOT_CONFIGURED =
   "The FreeCAD conversion service is not configured. Set NEXT_PUBLIC_CAD_SERVICE_URL " +
@@ -25,7 +39,14 @@ const WARMUP_TIMEOUT_MS = 45_000
 const POLL_INTERVAL_MS = 500
 
 function convertPathToBase(endpoint: string): string {
-  return endpoint.replace(/\/convert\/?$/, "")
+  if (!endpoint) return ""
+  try {
+    const url = new URL(endpoint)
+    const pathname = url.pathname.replace(/\/convert\/?$/, "")
+    return `${url.origin}${pathname}`
+  } catch {
+    return endpoint.replace(/\/convert\/?$/, "").split("?")[0].replace(/\/+$/, "")
+  }
 }
 
 async function waitUntilReady(base: string, timeoutMs: number): Promise<boolean> {
@@ -43,8 +64,8 @@ async function waitUntilReady(base: string, timeoutMs: number): Promise<boolean>
 }
 
 export function serviceEndpoint(path: string): string | null {
-  if (!CAD_SERVICE_URL) return null
-  return `${CAD_SERVICE_URL.replace(/\/+$/, "")}${path}`
+  if (!CAD_SERVICE_URLS.length) return null
+  return `${CAD_SERVICE_URLS[0].replace(/\/+$/, "")}${path}`
 }
 
 export class CadServiceError extends Error {
@@ -77,33 +98,41 @@ export async function convertWithService(endpoint: string, request: ServiceReque
   })
   if (request.source) params.set("source", request.source)
 
-  const url = `${endpoint}?${params.toString()}`
-  const post = () =>
-    fetch(url, {
-      method: "POST",
-      headers: { "Content-Type": "application/octet-stream" },
-      body: request.bytes,
-    })
+  const baseCandidates = buildServiceCandidateList([normalizeServiceBase(convertPathToBase(endpoint))], CAD_SERVICE_FALLBACK_URLS)
+  const candidateEndpoints = baseCandidates.map((base) => `${normalizeServiceBase(base).replace(/\/+$/, "")}/convert?${params.toString()}`)
 
-  let response: Response
-  try {
-    response = await post()
-  } catch {
-    const base = convertPathToBase(endpoint)
-    if (!(await waitUntilReady(base, WARMUP_TIMEOUT_MS))) {
-      throw new CadServiceError(
-        `Could not reach the FreeCAD conversion service at ${base}. It should start automatically — ` +
-          `if it does not, check that FreeCAD is installed and that tools/cad-service/server.py runs.`,
-      )
-    }
+  let lastError: Error | null = null
+  for (const candidate of candidateEndpoints) {
+    const post = () =>
+      fetch(candidate, {
+        method: "POST",
+        headers: { "Content-Type": "application/octet-stream" },
+        body: request.bytes,
+        signal: AbortSignal.timeout(60_000),
+      })
+
+    let response: Response
     try {
       response = await post()
-    } catch {
-      throw new CadServiceError(`Lost contact with the FreeCAD service at ${base} during conversion.`)
+    } catch (error) {
+      lastError = error instanceof Error ? error : new Error("Unknown CAD conversion error")
+      if (candidate === candidateEndpoints[candidateEndpoints.length - 1]) break
+      const base = normalizeServiceBase(convertPathToBase(candidate))
+      if (!(await waitUntilReady(base, WARMUP_TIMEOUT_MS))) {
+        continue
+      }
+      continue
     }
-  }
 
-  if (!response.ok) {
+    if (response.ok) {
+      return {
+        blob: await response.blob(),
+        filename: response.headers.get("X-Cad-Filename") ?? "",
+        quality: response.headers.get("X-Cad-Quality") ?? "unknown",
+        detail: response.headers.get("X-Cad-Detail") ?? "",
+      }
+    }
+
     let detail = `The service returned HTTP ${response.status}.`
     try {
       const body = await response.json()
@@ -111,13 +140,14 @@ export async function convertWithService(endpoint: string, request: ServiceReque
     } catch {
       detail = response.statusText || detail
     }
-    throw new CadServiceError(detail)
+    lastError = new CadServiceError(detail)
   }
 
-  return {
-    blob: await response.blob(),
-    filename: response.headers.get("X-Cad-Filename") ?? "",
-    quality: response.headers.get("X-Cad-Quality") ?? "unknown",
-    detail: response.headers.get("X-Cad-Detail") ?? "",
-  }
+  const base = normalizeServiceBase(convertPathToBase(candidateEndpoints[0] ?? endpoint))
+  throw new CadServiceError(
+    lastError instanceof CadServiceError
+      ? lastError.message
+      : `Could not reach the FreeCAD conversion service at ${base}. It should start automatically — ` +
+          `if it does not, check that FreeCAD is installed and that tools/cad-service/server.py runs.`,
+  )
 }

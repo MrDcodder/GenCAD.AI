@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server"
 import { getCurrentUser } from "@/lib/auth/session"
-import { addModel } from "@/lib/auth/store"
+import { getAuthBackend } from "@/lib/auth/cloud-backend"
+import { writeAuditEvent } from "@/lib/security/audit-log"
 
 export const runtime = "nodejs"
 
@@ -14,10 +15,11 @@ export async function POST(request: Request) {
     if (!name || name.length > 200) {
       return NextResponse.json({ error: "INVALID_MODEL" }, { status: 400 })
     }
-    const model = await addModel(user.id, {
+    const model = await getAuthBackend().addModel(user.id, {
       name,
       source: typeof body.source === "string" ? body.source : "local",
     })
+    await writeAuditEvent(request, { action: "model.create", outcome: "success", actorUserId: user.id, targetUserId: user.id, detail: `model=${model.id}` }).catch(() => undefined)
     return NextResponse.json({ model }, { status: 201 })
   } catch (error) {
     console.error("model record failed", error)

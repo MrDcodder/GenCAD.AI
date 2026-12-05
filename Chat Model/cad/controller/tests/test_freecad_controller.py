@@ -15,6 +15,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from freecad_controller import FreeCADController
 from cad_platform import CADPlatformDetector
 from cad_agent import AgentState, CADAgent
+from question_engine import create_schema_from_requirements
 from sketch_analyzer import SketchAnalyzer
 from sketch_vectorizer import OpenSourceSketchVectorizer
 from learning_system import ExperienceType
@@ -156,6 +157,64 @@ class TestFreeCADController(unittest.TestCase):
         agent = CADAgent(llm_url="http://127.0.0.1:1", model=None)
         self.assertIn("input_analysis", list(agent.graph.nodes))
         self.assertIn("design_plan", list(agent.graph.nodes))
+
+    def test_question_engine_imports_nested_extracted_requirements(self):
+        """Phase 5 should consume the nested shape returned by requirement extraction."""
+        schema = create_schema_from_requirements({
+            "part_type": "bracket",
+            "dimensions": {"width": 80, "height": 60, "thickness": 5},
+            "holes": {"diameter": 6, "count": 4},
+            "features": {"fillet_radius": 2},
+            "material": "aluminum 6061",
+        })
+
+        self.assertEqual(schema.fields["dimensions.width"].value, 80)
+        self.assertEqual(schema.fields["dimensions.height"].value, 60)
+        self.assertEqual(schema.fields["dimensions.thickness"].value, 5)
+        self.assertEqual(schema.fields["holes.diameter"].value, 6)
+        self.assertEqual(schema.fields["holes.count"].value, 4)
+        self.assertEqual(schema.fields["features.fillet_radius"].value, 2)
+        self.assertEqual(schema.fields["material"].value, "aluminum 6061")
+        self.assertEqual(schema.completeness_score(), 1.0)
+
+    def test_agent_pauses_and_resumes_prioritized_question_flow(self):
+        agent = CADAgent(llm_url="http://127.0.0.1:1")
+        agent.llm.generate_structured = lambda *args, **kwargs: {"data": {
+            "part_type": "plate",
+            "dimensions": {
+                "width": 100,
+                "height": None,
+                "thickness": None,
+                "diameter": None,
+                "length": None,
+            },
+            "holes": {
+                "diameter": None,
+                "count": None,
+                "pattern": None,
+                "spacing": None,
+                "positions": None,
+            },
+            "features": {
+                "fillet_radius": None,
+                "chamfer_distance": None,
+                "keyway": None,
+            },
+            "material": None,
+            "manufacturing": None,
+            "tolerances": {},
+            "load_requirements": None,
+            "assembly_constraints": None,
+        }}
+
+        state = agent.run("Create a plate", thread_id="phase5-resume-test")
+        self.assertEqual(state.pending_question["field"], "dimensions.height")
+
+        resumed = agent.resume("phase5-resume-test", "80")
+
+        self.assertEqual(resumed.user_responses["dimensions.height"], 80)
+        self.assertEqual(resumed.extracted_requirements["dimensions"]["height"], 80)
+        self.assertEqual(resumed.pending_question["field"], "dimensions.thickness")
 
     def test_sketch_analysis_dict_converts_to_cad_commands(self):
         """Serialized image-analysis output should round-trip into CAD commands."""

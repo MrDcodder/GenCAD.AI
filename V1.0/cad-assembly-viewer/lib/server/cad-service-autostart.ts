@@ -38,6 +38,8 @@ const SYSTEM_ENV_KEYS = [
   "NUMBER_OF_PROCESSORS",
   "PROCESSOR_ARCHITECTURE",
   "FREECAD_USER_HOME",
+  "CAD_SERVICE_BIND_HOST",
+  "CAD_SERVICE_ALLOWED_ORIGINS",
 ]
 
 export type CadServiceState = "disabled" | "starting" | "ready" | "failed"

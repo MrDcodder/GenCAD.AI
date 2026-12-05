@@ -1,10 +1,29 @@
 import { NextResponse } from "next/server"
+import {
+  buildServiceCandidateList,
+  fetchWithTimeout,
+  parseServiceUrls,
+  probeServiceHealth,
+} from "@/lib/service-fallback"
+import { getCurrentUser } from "@/lib/auth/session"
+import { checkHeavyJobLimit } from "@/lib/performance/heavy-job-limit"
 
 export const runtime = "nodejs"
 
 const DEFAULT_LLM_BASE_URL = "http://127.0.0.1:8000"
 
 export async function POST(request: Request) {
+  const user = await getCurrentUser()
+  if (!user) return NextResponse.json({ error: "UNAUTHORIZED", message: "Sign in to use the CAD assistant." }, { status: 401 })
+
+  const jobLimit = await checkHeavyJobLimit(`chat:${user.id}`)
+  if (!jobLimit.allowed) {
+    return NextResponse.json(
+      { error: "TOO_MANY_CAD_JOBS", message: "Too many CAD generation requests. Try again shortly." },
+      { status: 429, headers: { "Retry-After": String(jobLimit.retryAfterSeconds) } },
+    )
+  }
+
   try {
     const body = (await request.json()) as {
       prompt?: string
@@ -21,15 +40,29 @@ export async function POST(request: Request) {
       )
     }
 
-    const baseUrl = (process.env.LLM_API_URL ?? process.env.NEXT_PUBLIC_LLM_API_URL ?? DEFAULT_LLM_BASE_URL).trim()
-    const response = await fetch(`${baseUrl.replace(/\/+$/, "")}/cad/task`, {
+    const candidateBases = buildServiceCandidateList(
+      [process.env.LLM_API_URL ?? process.env.NEXT_PUBLIC_LLM_API_URL ?? DEFAULT_LLM_BASE_URL],
+      parseServiceUrls(
+        process.env.LLM_API_FALLBACK_URLS ?? process.env.NEXT_PUBLIC_LLM_API_FALLBACK_URLS,
+      ),
+    )
+
+    let selectedBase = candidateBases[0] ?? DEFAULT_LLM_BASE_URL
+    for (const base of candidateBases) {
+      if (await probeServiceHealth(base, 1500)) {
+        selectedBase = base
+        break
+      }
+    }
+
+    const response = await fetchWithTimeout(`${selectedBase.replace(/\/+$/, "")}/cad/task`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         prompt,
         name: body.model ?? "cad_task",
       }),
-    })
+    }, 60_000)
 
     const payload = (await response.json().catch(() => ({}))) as {
       status?: string

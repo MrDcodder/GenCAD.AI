@@ -1,10 +1,10 @@
 import { NextResponse } from "next/server"
 import { getCurrentUser } from "@/lib/auth/session"
-import { addVoiceNote, saveUserFile } from "@/lib/auth/store"
+import { getAuthBackend } from "@/lib/auth/cloud-backend"
+import { validateUpload } from "@/lib/security/upload-validation"
+import { checkStorageQuota } from "@/lib/security/storage-policy"
 
 export const runtime = "nodejs"
-
-const MAX_VOICE_NOTE_BYTES = 10 * 1024 * 1024
 
 function isFile(value: FormDataEntryValue | null): value is File {
   return typeof value === "object" && value !== null && "arrayBuffer" in value
@@ -18,15 +18,31 @@ export async function POST(request: Request) {
     const formData = await request.formData()
     const file = formData.get("file")
     if (!isFile(file)) return NextResponse.json({ error: "FILE_REQUIRED" }, { status: 400 })
-    if (!file.type.startsWith("audio/")) {
-      return NextResponse.json({ error: "UNSUPPORTED_FILE" }, { status: 415 })
-    }
-    if (file.size > MAX_VOICE_NOTE_BYTES) {
-      return NextResponse.json({ error: "FILE_TOO_LARGE" }, { status: 413 })
+    const validation = await validateUpload(file, "voice")
+    if (!validation.valid) {
+      return NextResponse.json(
+        { error: validation.code },
+        { status: validation.code === "FILE_TOO_LARGE" ? 413 : 415 },
+      )
     }
 
-    const filename = await saveUserFile(user.id, "voice-notes", file)
-    const voiceNote = await addVoiceNote(user.id, file, filename)
+    const backend = getAuthBackend()
+    const data = await backend.getUserData(user.id)
+    const quota = checkStorageQuota(data, file.size)
+    if (!quota.allowed) {
+      return NextResponse.json(
+        {
+          error: "STORAGE_QUOTA_EXCEEDED",
+          usedBytes: quota.usedBytes,
+          limitBytes: quota.limitBytes,
+          remainingBytes: quota.remainingBytes,
+        },
+        { status: 413 },
+      )
+    }
+
+    const filename = await backend.saveUserFile(user.id, "voice-notes", file)
+    const voiceNote = await backend.addVoiceNote(user.id, file, filename)
     return NextResponse.json({ voiceNote }, { status: 201 })
   } catch (error) {
     console.error("voice note upload failed", error)

@@ -30,6 +30,7 @@ export function ExportPanel({ viewer, modelName, hasModel }: Props) {
 
   const run = useCallback(
     async (format: ExportFormat) => {
+      if (pending) return
       const root = viewer?.getModelRoot()
       if (!root) {
         setMessage({ tone: "error", text: "Open a model before exporting." })
@@ -54,7 +55,7 @@ export function ExportPanel({ viewer, modelName, hasModel }: Props) {
         setPending(null)
       }
     },
-    [backend, modelName, viewer],
+    [backend, modelName, pending, viewer],
   )
 
   return (

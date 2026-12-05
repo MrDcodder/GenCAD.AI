@@ -1,7 +1,4 @@
-import { readFile, writeFile } from "node:fs/promises"
-import path from "node:path"
-
-const usersFile = path.join(process.cwd(), "data", "auth", "users.json")
+import { findUserByEmail, setUserRole } from "../lib/auth/store.ts"
 
 const emailArg = (process.argv[2] ?? "").trim().toLowerCase()
 const roleArg = (process.argv[3] ?? "").trim().toLowerCase()
@@ -18,24 +15,17 @@ if (roleArg !== "admin" && roleArg !== "user") {
   fail('Role must be "admin" or "user".')
 }
 
-let users
+let updated
 try {
-  users = JSON.parse(await readFile(usersFile, "utf8"))
-} catch {
-  fail(`Could not read ${usersFile}`)
+  const user = await findUserByEmail(emailArg)
+  updated = user ? await setUserRole(user.id, roleArg) : null
+} catch (error) {
+  fail(`Could not update the auth database: ${error instanceof Error ? error.message : String(error)}`)
 }
 
-const match = Object.values(users).find(
-  (user) => user && typeof user === "object" && String(user.email).toLowerCase() === emailArg,
-)
-
-if (!match) {
+if (!updated) {
   fail(`No account found for ${emailArg}`)
 }
 
-const previous = match.role === "admin" ? "admin" : "user"
-match.role = roleArg
-await writeFile(usersFile, JSON.stringify(users, null, 2), "utf8")
-
-console.log(`[OK] ${match.firstName} ${match.lastName} <${match.email}>`)
-console.log(`     role: ${previous} -> ${roleArg}`)
+console.log(`[OK] ${updated.firstName} ${updated.lastName} <${updated.email}>`)
+console.log(`     role updated to ${updated.role}`)

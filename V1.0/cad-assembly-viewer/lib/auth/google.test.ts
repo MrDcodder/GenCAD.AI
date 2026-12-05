@@ -1,9 +1,7 @@
 import test from "node:test"
 import assert from "node:assert/strict"
 
-import { assertGoogleOAuthConfig, getGoogleOAuthConfig } from "./google.ts"
-
-test("assertGoogleOAuthConfig rejects malformed OAuth setup", () => {
+test("assertGoogleOAuthConfig rejects malformed OAuth setup", async () => {
   const previous = {
     clientId: process.env.GOOGLE_CLIENT_ID,
     clientSecret: process.env.GOOGLE_CLIENT_SECRET,
@@ -11,6 +9,9 @@ test("assertGoogleOAuthConfig rejects malformed OAuth setup", () => {
   }
 
   try {
+    const { assertGoogleOAuthConfig, getGoogleOAuthConfig } = await import(
+      new URL("./google.ts", import.meta.url).href
+    )
     process.env.GOOGLE_CLIENT_ID = "test-client-id"
     process.env.GOOGLE_CLIENT_SECRET = ""
     process.env.NEXT_PUBLIC_APP_URL = "not-a-valid-url"

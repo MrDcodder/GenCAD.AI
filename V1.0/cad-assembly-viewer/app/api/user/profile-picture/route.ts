@@ -1,7 +1,6 @@
 import { NextResponse } from "next/server"
 import { getCurrentUserRecord } from "@/lib/auth/session"
-import { getProfilePicturePath } from "@/lib/auth/store"
-import { promises as fs } from "node:fs"
+import { getAuthBackend } from "@/lib/auth/cloud-backend"
 import path from "node:path"
 
 export const runtime = "nodejs"
@@ -12,20 +11,19 @@ const CONTENT_TYPES: Record<string, string> = {
   ".jpeg": "image/jpeg",
   ".webp": "image/webp",
   ".gif": "image/gif",
-  ".svg": "image/svg+xml",
 }
 
 export async function GET() {
   const user = await getCurrentUserRecord()
   if (!user) return NextResponse.json({ error: "UNAUTHORIZED" }, { status: 401 })
-  const filePath = getProfilePicturePath(user)
-  if (!filePath) return NextResponse.json({ error: "NOT_FOUND" }, { status: 404 })
+  if (!user.profilePictureFilename) return NextResponse.json({ error: "NOT_FOUND" }, { status: 404 })
 
   try {
-    const file = await fs.readFile(filePath)
+    const file = await getAuthBackend().getProfilePicture(user.id)
+    if (!file) return NextResponse.json({ error: "NOT_FOUND" }, { status: 404 })
     return new Response(file, {
       headers: {
-        "Content-Type": CONTENT_TYPES[path.extname(filePath).toLowerCase()] ?? "application/octet-stream",
+        "Content-Type": CONTENT_TYPES[path.extname(user.profilePictureFilename).toLowerCase()] ?? "application/octet-stream",
         "Cache-Control": "private, max-age=3600",
       },
     })

@@ -1,8 +1,9 @@
 import { NextResponse } from "next/server"
 import { revalidatePath } from "next/cache"
 import { getCurrentUser, isAdmin } from "@/lib/auth/session"
-import { setUserRole } from "@/lib/auth/store"
+import { getAuthBackend } from "@/lib/auth/cloud-backend"
 import type { UserRole } from "@/lib/auth/types"
+import { writeAuditEvent } from "@/lib/security/audit-log"
 
 export const runtime = "nodejs"
 
@@ -40,9 +41,16 @@ export async function PATCH(
     )
   }
 
-  const updated = await setUserRole(id, role as UserRole)
+  const updated = await getAuthBackend().setUserRole(id, role as UserRole)
   if (!updated) return NextResponse.json({ message: "User not found" }, { status: 404 })
 
+  await writeAuditEvent(request, {
+    action: "admin.role.change",
+    outcome: "success",
+    actorUserId: user.id,
+    targetUserId: updated.id,
+    detail: `role=${updated.role}`,
+  }).catch(() => undefined)
   revalidatePath("/admin")
   revalidatePath("/chat")
 

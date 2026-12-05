@@ -1,7 +1,8 @@
 import { NextResponse } from "next/server"
 import { attachSessionCookie } from "@/lib/auth/session"
-import { createSession, createUser, toPublicUser, touchUserLogin } from "@/lib/auth/store"
+import { getAuthBackend } from "@/lib/auth/cloud-backend"
 import type { AuthErrorResponse } from "@/lib/auth/types"
+import { validateUpload } from "@/lib/security/upload-validation"
 
 export const runtime = "nodejs"
 
@@ -53,10 +54,13 @@ export async function POST(request: Request) {
     if (!declarationAccepted) fields.declaration = "You must accept the declaration."
     if (!isFile(profilePictureEntry)) {
       fields.profilePicture = "Choose a profile picture."
-    } else if (!profilePictureEntry.type.startsWith("image/")) {
-      fields.profilePicture = "Profile picture must be an image."
-    } else if (profilePictureEntry.size > 2 * 1024 * 1024) {
-      fields.profilePicture = "Profile picture must be 2 MB or smaller."
+    } else {
+      const validation = await validateUpload(profilePictureEntry, "profile-image")
+      if (!validation.valid) {
+        fields.profilePicture = validation.code === "FILE_TOO_LARGE"
+          ? "Profile picture must be 2 MB or smaller."
+          : "Profile picture must be a PNG, JPEG, WebP, or GIF image."
+      }
     }
 
     if (Object.keys(fields).length > 0) {
@@ -64,7 +68,8 @@ export async function POST(request: Request) {
     }
 
     const profilePicture = profilePictureEntry as File
-    const result = await createUser({
+    const backend = getAuthBackend()
+    const result = await backend.createUser({
       firstName,
       lastName,
       dateOfBirth,
@@ -83,9 +88,10 @@ export async function POST(request: Request) {
       })
     }
 
-    const token = await createSession(result.user.id)
-    const user = (await touchUserLogin(result.user.id)) ?? result.user
-    const response = NextResponse.json({ user: toPublicUser(user) }, { status: 201 })
+    const token = await backend.createSession(result.user.id)
+    const user = (await backend.touchLogin(result.user.id)) ?? result.user
+    const publicUser = await backend.getPublicUserById(user.id)
+    const response = NextResponse.json({ user: publicUser }, { status: 201 })
     return attachSessionCookie(response, token)
   } catch (error) {
     console.error("signup failed", error)

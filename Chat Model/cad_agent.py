@@ -13,6 +13,7 @@ import json
 from langgraph.graph import StateGraph, END
 from langgraph.checkpoint.memory import MemorySaver
 from langgraph.prebuilt import ToolNode
+from langgraph.types import Command, interrupt
 
 # Import our components
 from cad.controller.freecad_controller import FreeCADController
@@ -65,7 +66,7 @@ class AgentState:
     pending_question: Optional[Dict[str, Any]] = None
     
     # Question engine
-    question_engine: Optional["QuestionEngine"] = field(default=None, repr=False)
+    question_engine: Optional[Dict[str, Any]] = field(default=None, repr=False)
     
     # Requirement extraction
     raw_requirements: Dict[str, Any] = field(default_factory=dict)
@@ -112,9 +113,11 @@ class AgentState:
         return asdict(self)
     
     def add_history(self, node: str, action: str, details: Dict[str, Any] = None):
+        node_name = node.value if isinstance(node, Enum) else node
+        self.current_node = node_name
         self.history.append({
             "timestamp": datetime.now().isoformat(),
-            "node": node,
+            "node": node_name,
             "action": action,
             "details": details or {}
         })
@@ -288,8 +291,18 @@ class CADAgent:
     # ========================================================
     # CONDITIONAL ROUTING FUNCTIONS
     # ========================================================
+
+    def _get_question_engine(self, state: AgentState) -> Optional[QuestionEngine]:
+        if isinstance(state.question_engine, QuestionEngine):
+            return state.question_engine
+        if state.question_engine is not None:
+            return QuestionEngine.from_dict(state.question_engine)
+        return None
     
     def _route_completeness(self, state: AgentState) -> Literal["ask", "plan"]:
+        engine = self._get_question_engine(state)
+        if engine:
+            return "plan" if engine.is_complete() else "ask"
         if state.completeness_score < 0.7 or state.missing_fields:
             return "ask"
         return "plan"
@@ -349,7 +362,7 @@ class CADAgent:
         
         # Initialize QuestionEngine with extracted requirements
         schema = create_schema_from_requirements(state.extracted_requirements)
-        state.question_engine = QuestionEngine(schema)
+        state.question_engine = QuestionEngine(schema).to_dict()
         
         return state
     
@@ -358,7 +371,7 @@ class CADAgent:
         state.current_node = AgentNode.COMPLETENESS_CHECK
         state.add_history(AgentNode.COMPLETENESS_CHECK, "check_completeness")
         
-        engine = state.question_engine
+        engine = self._get_question_engine(state)
         if not engine:
             # Fallback to old logic
             req = state.extracted_requirements
@@ -392,6 +405,7 @@ class CADAgent:
         progress = engine.get_progress()
         state.completeness_score = progress["completeness"]
         state.missing_fields = [f.path for f in engine.schema.get_missing_required()]
+        state.question_engine = engine.to_dict()
         
         return state
     
@@ -400,7 +414,7 @@ class CADAgent:
         state.current_node = AgentNode.QUESTION_GENERATION
         state.add_history(AgentNode.QUESTION_GENERATION, "generate_question")
         
-        engine = state.question_engine
+        engine = self._get_question_engine(state)
         if not engine:
             # Fallback to LLM
             template = get_template("generate_questions")
@@ -423,6 +437,7 @@ class CADAgent:
         
         # Use QuestionEngine for prioritized question
         question = engine.get_next_question()
+        state.question_engine = engine.to_dict()
         if question:
             state.pending_question = question
             state.missing_fields = [question["field"]]
@@ -433,13 +448,40 @@ class CADAgent:
         return state
     
     def node_ask_user(self, state: AgentState) -> AgentState:
-        """Pause for user input (in real implementation, this would be async)."""
+        """Pause for a user answer and apply it to the active requirements."""
         state.current_node = AgentNode.ASK_USER
         state.add_history(AgentNode.ASK_USER, "ask_user", {"question": state.pending_question})
-        
-        # In a real implementation, this would wait for user response
-        # For now, we simulate by storing the question for the frontend
-        # The actual user response would come via a separate API call
+
+        answer = interrupt({"question": state.pending_question})
+        question = state.pending_question or {}
+        field_path = question.get("field")
+        engine = self._get_question_engine(state)
+        if not field_path or not engine:
+            return state
+
+        value = answer
+        if isinstance(answer, str):
+            try:
+                value = json.loads(answer)
+            except json.JSONDecodeError:
+                pass
+
+        if not engine.answer_question(field_path, value):
+            state.error_message = f"Unknown requirement field: {field_path}"
+            return state
+
+        state.question_engine = engine.to_dict()
+        state.user_responses[field_path] = value
+        requirement = state.extracted_requirements
+        path_parts = field_path.split(".")
+        for path_part in path_parts[:-1]:
+            child = requirement.get(path_part)
+            if not isinstance(child, dict):
+                child = {}
+                requirement[path_part] = child
+            requirement = child
+        requirement[path_parts[-1]] = value
+        state.pending_question = None
         return state
     
     def node_design_plan(self, state: AgentState) -> AgentState:
@@ -692,6 +734,12 @@ class CADAgent:
     # ========================================================
     # PUBLIC API
     # ========================================================
+
+    def _as_agent_state(self, state: Any) -> AgentState:
+        if isinstance(state, dict):
+            fields = AgentState.__dataclass_fields__
+            return AgentState(**{key: value for key, value in state.items() if key in fields})
+        return state
     
     def run(self, user_input: str, thread_id: str = None) -> AgentState:
         """Run the agent on a user input."""
@@ -704,23 +752,18 @@ class CADAgent:
 
         config = {"configurable": {"thread_id": initial_state.thread_id}}
         final_state = self.graph.invoke(initial_state, config)
-
-        return final_state
+        return self._as_agent_state(final_state)
     
     def resume(self, thread_id: str, user_response: str) -> AgentState:
         """Resume agent with user's answer to a question."""
         config = {"configurable": {"thread_id": thread_id}}
         state = self.graph.get_state(config)
-        
-        if not state:
+
+        if not state or not state.values.get("pending_question"):
             raise ValueError(f"No state found for thread {thread_id}")
-        
-        # Update state with user response
-        current_values = state.values
-        current_values["user_responses"][current_values.get("pending_question", {}).get("field", "unknown")] = user_response
-        
-        # Re-inject the updated state
-        return self.graph.invoke(current_values, config)
+
+        resumed_state = self.graph.invoke(Command(resume=user_response), config)
+        return self._as_agent_state(resumed_state)
 
 
 def create_agent(llm_url: str = "http://localhost:8000", model: str = None) -> CADAgent:

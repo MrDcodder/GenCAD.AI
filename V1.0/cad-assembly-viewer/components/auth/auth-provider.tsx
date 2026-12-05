@@ -7,6 +7,7 @@ type AuthContextValue = {
   user: PublicUser | null
   isLoading: boolean
   signOut: () => Promise<void>
+  signOutEverywhere: () => Promise<void>
 }
 
 const AuthContext = createContext<AuthContextValue | null>(null)
@@ -44,6 +45,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       isLoading,
       signOut: async () => {
         await fetch("/api/auth/logout", { method: "POST", credentials: "include" })
+        window.location.assign("/signin")
+      },
+      signOutEverywhere: async () => {
+        await fetch("/api/auth/logout-all", { method: "POST", credentials: "include" })
         window.location.assign("/signin")
       },
     }),

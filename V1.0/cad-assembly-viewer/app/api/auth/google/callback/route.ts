@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto"
 import { cookies } from "next/headers"
 import { NextResponse } from "next/server"
 import { attachSessionCookie } from "@/lib/auth/session"
-import { createSession, createUser, findUserByEmail, touchUserLogin } from "@/lib/auth/store"
+import { getAuthBackend } from "@/lib/auth/cloud-backend"
 import { getGoogleOAuthConfig } from "@/lib/auth/google"
 
 export const runtime = "nodejs"
@@ -95,15 +95,17 @@ export async function GET(request: Request) {
       return NextResponse.redirect(new URL("/signin?error=oauth_no_email", url.origin))
     }
 
-    let user = await findUserByEmail(email)
+    const backend = getAuthBackend()
+    let user = await backend.getUserByEmail(email)
     if (!user) {
-      const created = await createUser({
+      const created = await backend.createUser({
         firstName: profile.given_name?.trim() || profile.name?.split(" ")[0]?.trim() || "Google",
         lastName: profile.family_name?.trim() || profile.name?.split(" ").slice(1).join(" ") || "User",
         dateOfBirth: "2000-01-01",
         email,
         password: `${randomUUID()}Aa1!`,
         declarationAccepted: true,
+        emailVerified: true,
         profilePicture: null,
       })
 
@@ -114,8 +116,8 @@ export async function GET(request: Request) {
       user = created.user
     }
 
-    const sessionToken = await createSession(user.id)
-    await touchUserLogin(user.id)
+    const sessionToken = await backend.createSession(user.id)
+    await backend.touchLogin(user.id)
     const response = NextResponse.redirect(new URL("/chat", url.origin))
     response.cookies.set("google_oauth_state", "", {
       httpOnly: true,

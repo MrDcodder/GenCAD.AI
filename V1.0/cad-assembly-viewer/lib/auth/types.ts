@@ -13,12 +13,14 @@ export type PublicUser = {
   lastLoginAt: string | null
   loginCount: number
   role: UserRole
+  emailVerified?: boolean
 }
 
 export type StoredUser = Omit<PublicUser, "displayName" | "profilePictureUrl"> & {
   passwordHash: string
   passwordSalt: string
   profilePictureFilename: string | null
+  emailVerified?: boolean
 }
 
 export type AdminUserRow = {
@@ -116,6 +118,8 @@ export type AuthErrorCode =
   | "INVALID_FIELDS"
   | "EMAIL_EXISTS"
   | "INVALID_CREDENTIALS"
+  | "EMAIL_NOT_VERIFIED"
+  | "RATE_LIMITED"
   | "UNAUTHORIZED"
   | "NOT_FOUND"
   | "FILE_REQUIRED"

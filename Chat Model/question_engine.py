@@ -337,6 +337,20 @@ class QuestionEngine:
         self.prioritizer = QuestionPrioritizer(self.schema)
         self.question_history: List[Dict[str, Any]] = []
         self.answered_fields: Set[str] = set()
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {
+            "schema": self.schema.to_dict(),
+            "question_history": self.question_history,
+            "answered_fields": sorted(self.answered_fields),
+        }
+
+    @classmethod
+    def from_dict(cls, data: Dict[str, Any]) -> "QuestionEngine":
+        engine = cls(RequirementSchema.from_dict(data["schema"]))
+        engine.question_history = data.get("question_history", [])
+        engine.answered_fields = set(data.get("answered_fields", []))
+        return engine
     
     def get_next_question(self) -> Optional[Dict[str, Any]]:
         """Get the single highest-priority question."""
@@ -422,11 +436,39 @@ def create_schema_from_requirements(requirements: Dict[str, Any]) -> Requirement
     
     schema = RequirementSchema(part_type)
     
-    # Map flat requirements dict to schema fields
+    # Accept both the nested extraction schema and legacy flat requirement keys.
     field_mapping = {
-        "part_type": "part_type",
+        "dimensions": {
+            "width": "dimensions.width",
+            "height": "dimensions.height",
+            "thickness": "dimensions.thickness",
+            "diameter": "dimensions.diameter",
+            "length": "dimensions.length",
+        },
+        "holes": {
+            "diameter": "holes.diameter",
+            "count": "holes.count",
+            "pattern": "holes.pattern",
+            "spacing": "holes.spacing",
+            "positions": "holes.positions",
+        },
+        "features": {
+            "fillet_radius": "features.fillet_radius",
+            "chamfer_distance": "features.chamfer_distance",
+            "keyway": "features.keyway",
+        },
+    }
+
+    for group, fields in field_mapping.items():
+        values = requirements.get(group, {})
+        if isinstance(values, dict):
+            for key, schema_path in fields.items():
+                if values.get(key) is not None:
+                    schema.set_value(schema_path, values[key])
+
+    flat_field_mapping = {
         "width": "dimensions.width",
-        "height": "dimensions.height", 
+        "height": "dimensions.height",
         "thickness": "dimensions.thickness",
         "diameter": "dimensions.diameter",
         "length": "dimensions.length",
@@ -445,9 +487,9 @@ def create_schema_from_requirements(requirements: Dict[str, Any]) -> Requirement
         "load_requirements": "load_requirements",
         "assembly_constraints": "assembly_constraints",
     }
-    
-    for req_key, schema_path in field_mapping.items():
-        if req_key in requirements and requirements[req_key] is not None:
+
+    for req_key, schema_path in flat_field_mapping.items():
+        if requirements.get(req_key) is not None:
             schema.set_value(schema_path, requirements[req_key])
     
     return schema

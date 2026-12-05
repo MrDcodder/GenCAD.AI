@@ -1,12 +1,12 @@
 import { AdminUsersTable } from "@/components/admin/admin-users-table"
-import { buildAdminUserRows } from "@/lib/auth/store"
+import { getAuthBackend } from "@/lib/auth/cloud-backend"
 import { requireAdmin } from "@/lib/auth/session"
 
 export const runtime = "nodejs"
 
 export default async function AdminPage() {
   const admin = await requireAdmin()
-  const rows = await buildAdminUserRows()
+  const rows = await getAuthBackend().listAdminUserRows()
 
   return (
     <main className="h-screen w-full overflow-hidden bg-background text-foreground">

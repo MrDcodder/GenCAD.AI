@@ -1,7 +1,7 @@
 import { cookies } from "next/headers"
 import { redirect } from "next/navigation"
 import type { NextResponse } from "next/server"
-import { findUserBySessionToken, toPublicUser } from "./store"
+import { getAuthBackend } from "./cloud-backend"
 import type { PublicUser, StoredUser } from "./types"
 
 export const SESSION_COOKIE = "cad_session"
@@ -24,13 +24,13 @@ export async function getSessionToken() {
 
 export async function getCurrentUser(): Promise<PublicUser | null> {
   const token = await getSessionToken()
-  const user = await findUserBySessionToken(token)
-  return user ? toPublicUser(user) : null
+  const user = await getAuthBackend().getUserBySessionToken(token)
+  return user ? getAuthBackend().getPublicUserById(user.id) : null
 }
 
 export async function getCurrentUserRecord(): Promise<StoredUser | null> {
   const token = await getSessionToken()
-  return findUserBySessionToken(token)
+  return getAuthBackend().getUserBySessionToken(token)
 }
 
 export async function requireUser() {

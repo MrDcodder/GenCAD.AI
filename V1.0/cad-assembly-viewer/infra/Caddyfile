@@ -1,0 +1,4 @@
+{$APP_DOMAIN:localhost:80} {
+  encode zstd gzip
+  reverse_proxy app:3000
+}
