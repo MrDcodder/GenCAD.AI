@@ -1,0 +1,67 @@
+@import "tailwindcss";
+
+@theme {
+  --font-display: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+  --font-sans: "DM Sans", system-ui, -apple-system, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+}
+
+:root {
+  --cad-bg-root: #111214;
+  --cad-bg-panel: #17181b;
+  --cad-bg-elevated: #1e2024;
+  --cad-bg-viewport: #161719;
+  --cad-border: #2a2c31;
+  --cad-border-subtle: #222428;
+  --cad-text-primary: #f1f3f5;
+  --cad-text-secondary: #a1a6b0;
+  --cad-text-muted: #6f747e;
+  --cad-accent: #10b981;
+  --cad-accent-hover: #059669;
+  --cad-tab-active: #1c2433;
+  --cad-tab-border: #31415f;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  background-color: var(--cad-bg-root);
+  color: var(--cad-text-primary);
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+h1, h2, h3, .font-display {
+  font-family: var(--font-display);
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Custom sleek CAD scrollbars */
+.cad-scroll::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+.cad-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+.cad-scroll::-webkit-scrollbar-thumb {
+  background: #2f3238;
+  border-radius: 3px;
+}
+.cad-scroll::-webkit-scrollbar-thumb:hover {
+  background: #40444d;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

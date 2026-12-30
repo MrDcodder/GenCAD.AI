@@ -1,0 +1,6 @@
+{
+  "name": "GenCAD.AI",
+  "description": "Parametric 3D CAD workspace with natural-language modeling, live feature trees, editable geometry code, and cloud project storage.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_LOCAL_QWEN_CUDA_INFERENCE"]
+}

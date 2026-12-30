@@ -13,8 +13,10 @@ env/
 .DS_Store
 Thumbs.db
 
-# Local model too large for GitHub LFS
-Chat Model/models/phi-3-mini-4k-instruct.gguf
+# Local LLM models and llama.cpp runtimes
+*.gguf
+llama-b13683-bin-win-cuda-12.4-x64/
+Chat Model/models/
 
 # Environment and secret files
 .env
@@ -39,6 +41,7 @@ audit.json
 
 # Chat, session, and user-specific runtime data
 chat-history*/
+session-*.json
 chat_history*/
 .github/chat.json
 GenCAD_opencode_sess.md
