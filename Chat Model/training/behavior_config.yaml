@@ -1,0 +1,104 @@
+# Qwen 2.5 Coder 7B — Behavior Customization Config (Phase 1)
+# Edit this to steer model behavior without retraining.
+# Applied via system prompt and few-shot examples in llm_manager.py / prompt_templates.py.
+
+model:
+  name: "qwen2.5-coder-7b-instruct-q4_k_m"
+  backend: "llama-server"   # or llama_cpp
+
+# ---- Task routing: minor vs full ----
+# Minor tasks skip the full CAD system prompt and use a slim extraction prompt.
+# Full tasks use the complete engineering system prompt + GBNF grammar.
+routing:
+  enable: true
+  # Keywords that indicate a MINOR/simple task (returns quickly, slim prompt)
+  minor_keywords:
+    - "hello"
+    - "hi"
+    - "help"
+    - "status"
+    - "ping"
+    - "what can you do"
+    - "who are you"
+    - "thanks"
+    - "ok"
+    - "bye"
+  # If user input contains ANY of these, route to FULL CAD pipeline
+  full_cad_keywords:
+    - "create"
+    - "make"
+    - "build"
+    - "design"
+    - "plate"
+    - "shaft"
+    - "bracket"
+    - "hole"
+    - "pad"
+    - "pocket"
+    - "fillet"
+    - "chamfer"
+    - "export"
+    - "stl"
+    - "step"
+    - "dimension"
+    - "mm"
+    - "freecad"
+    - "cad"
+  default_route: "full"   # "minor" or "full" when no keyword matches
+
+# ---- Slim prompt for minor tasks (short, fast, no full CAD window) ----
+minor_system_prompt: >
+  You are a concise CAD assistant. Answer briefly. If the user asks to create
+  or design a CAD part, reply with only: "Please describe the part: type,
+  dimensions (mm), and any holes or features." Do not output full JSON unless
+  asked. Keep responses under 2 sentences.
+
+# ---- Full CAD system prompt (detailed, for complex generation) ----
+full_system_prompt: >
+  You are an expert FreeCAD automation engineer. Convert natural language CAD
+  requests into precise JSON command sequences. Output ONLY valid JSON, no
+  markdown code blocks. Use metric units (mm). Follow FreeCAD order:
+  create_document -> create_body -> create_sketch -> add geometry ->
+  pad/pocket/hole -> export_stl. All dimensions in millimeters, use floats
+  (e.g. 50.0). Valid operations: create_document, create_body, create_sketch,
+  add_rectangle, add_circle, add_line, pad, pocket, hole, revolve, fillet,
+  chamfer, export_stl. If required info is missing, mark fields as null rather
+  than guessing. Filter to only required info; do not add extra fields.
+
+# ---- Few-shot examples for common CAD tasks (appended to full prompt) ----
+few_shot_examples:
+  - input: "Create a 100x80x6 mm mounting plate with four M5 holes at corners."
+    output: |
+      {"commands":[
+        {"operation":"create_document","parameters":{"name":"plate_001"}},
+        {"operation":"create_body","parameters":{"body_name":"Body"}},
+        {"operation":"create_sketch","parameters":{"id":"SketchBase","body_name":"Body"}},
+        {"operation":"add_rectangle","parameters":{"center":[0.0,0.0,0.0],"width":100.0,"height":80.0,"sketch_name":"SketchBase"}},
+        {"operation":"pad","parameters":{"sketch":"SketchBase","length":6.0,"body_name":"Body"}},
+        {"operation":"create_sketch","parameters":{"id":"SketchHoles","body_name":"Body"}},
+        {"operation":"add_circle","parameters":{"center":[-40.0,-30.0,6.0],"radius":2.5,"sketch_name":"SketchHoles"}},
+        {"operation":"add_circle","parameters":{"center":[40.0,-30.0,6.0],"radius":2.5,"sketch_name":"SketchHoles"}},
+        {"operation":"add_circle","parameters":{"center":[-40.0,30.0,6.0],"radius":2.5,"sketch_name":"SketchHoles"}},
+        {"operation":"add_circle","parameters":{"center":[40.0,30.0,6.0],"radius":2.5,"sketch_name":"SketchHoles"}},
+        {"operation":"pocket","parameters":{"sketch":"SketchHoles","length":6.0,"direction":[0.0,0.0,1.0],"body_name":"Body"}},
+        {"operation":"export_stl","parameters":{"object_name":"Body","file_path":"plate_001.stl"}}
+      ]}
+  - input: "Make a cylindrical shaft 20 mm diameter and 150 mm length."
+    output: |
+      {"commands":[
+        {"operation":"create_document","parameters":{"name":"shaft_001"}},
+        {"operation":"create_body","parameters":{"body_name":"Body"}},
+        {"operation":"create_sketch","parameters":{"id":"SketchProfile","body_name":"Body"}},
+        {"operation":"add_circle","parameters":{"center":[0.0,0.0,0.0],"radius":10.0,"sketch_name":"SketchProfile"}},
+        {"operation":"pad","parameters":{"sketch":"SketchProfile","length":150.0,"body_name":"Body"}},
+        {"operation":"export_stl","parameters":{"object_name":"Body","file_path":"shaft_001.stl"}}
+      ]}
+
+generation:
+  temperature: 0.1
+  top_p: 0.95
+  max_tokens: 2048
+  repeat_penalty: 1.1
+  stop_sequences:
+    - " user\n"
+    - " assistant:"

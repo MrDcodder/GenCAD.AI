@@ -129,17 +129,100 @@ class AgentState:
 # ============================================================
 
 class LLMClient:
-    """Client for communicating with the LLM server."""
+    """Client for communicating with the LLM server.
     
-    def __init__(self, base_url: str = "http://localhost:8000", model: str = None):
+    Supports both HTTP requests to the LLM server and direct calls
+    to a ModelManager instance (avoids HTTP deadlock when agent runs
+    inside the same server process).
+    """
+    
+    def __init__(self, base_url: str = "http://localhost:8000", model: str = None,
+                 model_manager: Any = None):
         self.base_url = base_url
         self.model = model
+        self.model_manager = model_manager
         self.session = requests.Session()
         self.session.headers.update({"Content-Type": "application/json"})
     
+    def _extract_text(self, result: Dict[str, Any]) -> str:
+        """Extract text from model_manager generate result."""
+        if "error" in result:
+            return ""
+        if "choices" in result:
+            return result["choices"][0].get("text", "")
+        if "content" in result:
+            return result["content"]
+        return str(result)
+    
+    def _parse_json_from_text(self, text: str) -> Dict[str, Any]:
+        """Extract first JSON object from text."""
+        import json
+        import re
+        text = re.sub(r'```json\s*', '', text)
+        text = re.sub(r'```\s*', '', text).strip()
+        try:
+            start = text.find("{")
+            end = text.rfind("}") + 1
+            if start >= 0 and end > start:
+                return json.loads(text[start:end])
+        except (json.JSONDecodeError, ValueError):
+            pass
+        return {}
+    
+    def _direct_generate_structured(self, prompt: str, schema: Dict[str, Any],
+                                     system_prompt: str = None,
+                                     temperature: float = 0.1) -> Dict[str, Any]:
+        """Generate structured output using model_manager directly (no GBNF grammar to avoid compatibility issues)."""
+        if not self.model_manager:
+            return {"error": "No model manager available", "data": None}
+        
+        from llm_manager import GenerationConfig
+        
+        full_prompt = prompt
+        if system_prompt:
+            full_prompt = f"{system_prompt}\n\n{prompt}"
+        
+        # Add JSON formatting instructions to the prompt
+        json_hint = f"\n\nOutput valid JSON only matching this schema: {json.dumps(schema)}\nRespond with raw JSON, no markdown code blocks."
+        full_prompt += json_hint
+        
+        config = GenerationConfig(max_tokens=2048, temperature=temperature)
+        result = self.model_manager.generate(full_prompt, config, self.model)
+        
+        if "error" in result:
+            return {"error": result["error"], "data": None}
+        
+        text = self._extract_text(result)
+        parsed = self._parse_json_from_text(text)
+        
+        if parsed:
+            return {"data": parsed}
+        return {"error": "Failed to parse JSON from model output", "data": None, "raw": text[:500]}
+    
+    def _direct_generate_text(self, prompt: str, max_tokens: int = 1024,
+                               temperature: float = 0.1) -> Dict[str, Any]:
+        """Generate text using model_manager directly."""
+        if not self.model_manager:
+            return {"error": "No model manager available", "data": None}
+        
+        from llm_manager import GenerationConfig
+        config = GenerationConfig(max_tokens=max_tokens, temperature=temperature)
+        result = self.model_manager.generate(prompt, config, self.model)
+        
+        if "error" in result:
+            return {"error": result["error"], "data": None}
+        
+        text = self._extract_text(result)
+        return {"data": text, "raw": result}
+    
     def generate_structured(self, prompt: str, schema: Dict[str, Any], 
                            system_prompt: str = None, temperature: float = 0.1) -> Dict[str, Any]:
-        """Generate structured output via LLM server."""
+        """Generate structured output via LLM server or direct model call."""
+        # Use direct model manager if available (avoids HTTP deadlock)
+        if self.model_manager:
+            return self._direct_generate_structured(prompt, schema, system_prompt, temperature)
+        
+        # Fall back to HTTP
         full_prompt = prompt
         if system_prompt:
             full_prompt = f"{system_prompt}\n\n{prompt}"
@@ -159,8 +242,26 @@ class LLMClient:
         except Exception as e:
             return {"error": str(e), "data": None}
     
+    def _clean_result(self, result: Dict[str, Any]) -> Dict[str, Any]:
+        """Remove 'error' key when value is None to avoid false error detection."""
+        if result.get("error") is None:
+            result = {k: v for k, v in result.items() if k != "error"}
+        return result
+    
     def generate_cad_command(self, prompt: str, schema: Dict[str, Any]) -> Dict[str, Any]:
-        """Generate CAD commands via specialized endpoint."""
+        """Generate CAD commands via specialized endpoint or direct call."""
+        # Use direct model manager if available
+        if self.model_manager:
+            result = self._direct_generate_text(prompt, max_tokens=2048, temperature=0.1)
+            if result.get("error"):
+                return result
+            text = result["data"]
+            parsed = self._parse_json_from_text(text)
+            if parsed:
+                return {"data": parsed}
+            return {"error": "Failed to parse CAD commands", "data": None}
+        
+        # Fall back to HTTP
         payload = {
             "prompt": prompt,
             "json_schema": schema,
@@ -176,7 +277,16 @@ class LLMClient:
             return {"error": str(e), "data": None}
     
     def extract_requirements(self, prompt: str, schema: Dict[str, Any]) -> Dict[str, Any]:
-        """Extract requirements via specialized endpoint."""
+        """Extract requirements via specialized endpoint or direct call."""
+        # Use direct model manager if available
+        if self.model_manager:
+            system_prompt = "You are an expert mechanical engineer. Extract structured engineering requirements from user descriptions. Use only values supported by the request; output valid JSON only. Use null for unspecified values."
+            result = self._direct_generate_structured(prompt, schema, system_prompt, temperature=0.1)
+            if result.get("error"):
+                return result
+            return {"data": result.get("data", {})}
+        
+        # Fall back to HTTP
         payload = {
             "prompt": prompt,
             "json_schema": schema,
@@ -201,8 +311,9 @@ class CADAgent:
     
     def __init__(self, llm_url: str = "http://localhost:8000", model: str = None,
                  auto_validate: bool = True,
-                 experience_store: Optional[ExperienceStore] = None):
-        self.llm = LLMClient(llm_url, model)
+                 experience_store: Optional[ExperienceStore] = None,
+                 model_manager: Any = None):
+        self.llm = LLMClient(llm_url, model, model_manager=model_manager)
         self.freecad = FreeCADController("Agent_Document", auto_validate=auto_validate)
         self.validator = GeometryValidator(self.freecad.cad_platform)
         self.experience_store = experience_store or ExperienceStore()

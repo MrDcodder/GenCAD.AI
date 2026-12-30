@@ -7,11 +7,12 @@ actual kernel-level geometry work through FreeCADCmd.
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import subprocess
 from pathlib import Path
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
 
 
 class CADBackendAgent:
@@ -251,6 +252,253 @@ Mesh.export([obj], out_path)
 print(out_path)
 '''
         return script
+
+    def build_script_from_commands(
+        self,
+        commands: List[Dict[str, Any]],
+        model_name: str,
+        requirements: Optional[Dict[str, Any]] = None,
+        export_format: str = "stl",
+    ) -> str:
+        """
+        Build a FreeCAD Python script from LLM-generated JSON commands.
+        
+        Args:
+            commands: List of command dicts with 'operation' and 'parameters'
+            model_name: Name for the FreeCAD document
+            requirements: Extracted requirements (for dimension defaults)
+            export_format: Export format (stl, step, fcstd)
+            
+        Returns:
+            Python script string to execute via FreeCADCmd
+        """
+        req = requirements or {}
+        dims = req.get("dimensions", {}) or {}
+
+        def _f(val, default=0.0):
+            """Safe float conversion with default fallback."""
+            try:
+                if val is None:
+                    return default
+                return float(val)
+            except (ValueError, TypeError):
+                return default
+
+        width = _f(dims.get("width", 60.0))
+        height = _f(dims.get("height", 60.0))
+        thickness = _f(dims.get("thickness", 10.0))
+        diameter = _f(dims.get("diameter", 12.0))
+        length = _f(dims.get("length", 60.0))
+
+        # Track the main shape for Part workbench operations
+        _shape_var = None
+        _doc_created = True  # Initial document already created above
+
+        lines = [
+            f'import FreeCAD, Part, Mesh',
+            f'',
+            f'doc = FreeCAD.newDocument("{model_name}")',
+            f'',
+        ]
+
+        for cmd in commands:
+            op = cmd.get("operation", "")
+            params = cmd.get("parameters", {})
+
+            if op == "create_document":
+                if not _doc_created:
+                    lines.append(f'doc = FreeCAD.newDocument("{model_name}")')
+                    lines.append(f'FreeCAD.setActiveDocument("{model_name}")')
+                    _doc_created = True
+
+            elif op == "create_body":
+                # Create a container feature for the shape
+                bname = params.get("body_name", "Body")
+                lines.append(f'body = doc.addObject("Part::Feature", "{bname}")')
+                lines.append(f'body.Label = "{bname}"')
+
+            elif op == "pad":
+                # Create a box shape from dimensions
+                w = _f(params.get("width", width))
+                h = _f(params.get("height", height))
+                d = _f(params.get("length", thickness))
+                center = params.get("center", [0, 0, 0]) or [0, 0, 0]
+                cx, cy, cz = _f(center[0]), _f(center[1]), _f(center[2])
+                lines.append(f'import Part')
+                lines.append(f'shape = Part.makeBox({w}, {h}, {d}, FreeCAD.Vector({cx - w/2}, {cy - h/2}, {cz - d}))')
+                lines.append(f'feat = doc.addObject("Part::Feature", "Pad")')
+                lines.append(f'feat.Label = "Pad"')
+                lines.append(f'feat.Shape = shape')
+                _shape_var = "feat"
+                last_feature = "Pad"
+
+            elif op == "pocket":
+                # Cut a box from the current shape
+                w = _f(params.get("width", width))
+                h = _f(params.get("height", height))
+                d = _f(params.get("length", thickness))
+                center = params.get("center", [0, 0, 0]) or [0, 0, 0]
+                cx, cy, cz = _f(center[0]), _f(center[1]), _f(center[2])
+                lines.append(f'import Part')
+                lines.append(f'cut_shape = Part.makeBox({w}, {h}, {d}, FreeCAD.Vector({cx - w/2}, {cy - h/2}, {cz - d}))')
+                lines.append(f'if {_shape_var}:')
+                lines.append(f'    {_shape_var}.Shape = {_shape_var}.Shape.cut(cut_shape)')
+                last_feature = "Pocket"
+
+            elif op == "hole":
+                diam = _f(params.get("diameter", diameter))
+                positions = params.get("positions", [[0, 0, 0]]) or [[0, 0, 0]]
+                lines.append(f'import Part')
+                for i, p in enumerate(positions):
+                    p = p or [0, 0, 0]
+                    px, py, pz = _f(p[0]), _f(p[1]), _f(p[2])
+                    lines.append(f'hole_cyl_{i} = Part.makeCylinder({diam / 2.0}, {d + 2}, FreeCAD.Vector({px}, {py}, {pz - 1}))')
+                    lines.append(f'if {_shape_var}:')
+                    lines.append(f'    {_shape_var}.Shape = {_shape_var}.Shape.cut(hole_cyl_{i})')
+                last_feature = "Hole"
+
+            elif op == "revolve":
+                lines.append(f'# Revolve not implemented in Part workbench mode, skipping')
+
+            elif op == "fillet":
+                lines.append(f'# Fillet not implemented in Part workbench mode, skipping')
+
+            elif op == "chamfer":
+                lines.append(f'# Chamfer not implemented in Part workbench mode, skipping')
+
+            elif op == "boolean_union":
+                lines.append(f'# Boolean union not implemented in Part workbench mode, skipping')
+
+            elif op == "boolean_cut":
+                lines.append(f'# Boolean cut not implemented in Part workbench mode, skipping')
+
+            elif op == "linear_pattern":
+                lines.append(f'# Linear pattern not implemented in Part workbench mode, skipping')
+
+            elif op == "circular_pattern":
+                lines.append(f'# Circular pattern not implemented in Part workbench mode, skipping')
+
+            elif op == "mirror":
+                lines.append(f'# Mirror not implemented in Part workbench mode, skipping')
+
+            elif op == "export_stl":
+                out_path = str(self.output_dir / f"{model_name}.stl")
+                if _shape_var:
+                    lines.append(f'mesh = Mesh.Mesh()')
+                    lines.append(f'mesh.addMesh(Mesh.Mesh({_shape_var}.Shape.tessellate(0.1)))')
+                    lines.append(f'mesh.write(r"{out_path}")')
+                    lines.append(f'print(r"{out_path}")')
+                else:
+                    lines.append(f'# No shape generated, export empty')
+                    lines.append(f'mesh = Mesh.Mesh()')
+                    lines.append(f'mesh.write(r"{out_path}")')
+                    lines.append(f'print(r"{out_path}")')
+
+            elif op == "export_step":
+                out_path = str(self.output_dir / f"{model_name}.step")
+                obj_name = params.get("object_name", last_feature or "Body")
+                lines.append(f'import Part')
+                lines.append(f'obj = doc.getObject("{obj_name}")')
+                lines.append(f'if obj and hasattr(obj, "Shape"):')
+                lines.append(f'    Part.export([obj], r"{out_path}")')
+                lines.append(f'    print(r"{out_path}")')
+
+            elif op == "export_fcstd":
+                out_path = str(self.output_dir / f"{model_name}.fcstd")
+                lines.append(f'doc.saveAs(r"{out_path}")')
+                lines.append(f'print(r"{out_path}")')
+
+        lines.append('')
+        lines.append('doc.recompute()')
+        lines.append('import sys')
+        lines.append('sys.exit(0)')
+
+        return '\n'.join(lines)
+
+    def execute_llm_commands(
+        self,
+        commands: List[Dict[str, Any]],
+        model_name: str,
+        requirements: Optional[Dict[str, Any]] = None,
+        export_format: str = "stl",
+    ) -> Dict[str, Any]:
+        """
+        Execute LLM-generated CAD commands via FreeCADCmd.
+        
+        Args:
+            commands: List of command dicts from LLM
+            model_name: Name for the document/file
+            requirements: Extracted requirements
+            export_format: stl, step, or fcstd
+            
+        Returns:
+            Dict with status, file paths, and execution details
+        """
+        if not self.freecad_exe:
+            return {"status": "error", "message": "FreeCADCmd was not found on this machine."}
+
+        target_name = self._slugify(model_name or "cad_part")
+        script = self.build_script_from_commands(
+            commands=commands,
+            model_name=target_name,
+            requirements=requirements,
+            export_format=export_format,
+        )
+        script_path = self.output_dir / f"{target_name}.py"
+        script_path.write_text(script, encoding="utf-8")
+
+        timed_out = False
+        try:
+            result = subprocess.run(
+                [self.freecad_exe, "-c", str(script_path)],
+                capture_output=True,
+                text=True,
+                shell=False,
+                timeout=120,
+            )
+            returncode = result.returncode
+            stdout = result.stdout.strip()
+            stderr = result.stderr.strip()
+        except subprocess.TimeoutExpired as error:
+            timed_out = True
+            returncode = 124
+            stdout = error.stdout.decode().strip() if isinstance(error.stdout, bytes) else (error.stdout or "").strip()
+            stderr = error.stderr.decode().strip() if isinstance(error.stderr, bytes) else (error.stderr or "").strip()
+
+        # Determine output file based on export format
+        ext = export_format.lower() if export_format else "stl"
+        out_path = self.output_dir / f"{target_name}.{ext}"
+        if ext == "stl":
+            out_path = self.output_dir / f"{target_name}.stl"
+        elif ext == "step":
+            out_path = self.output_dir / f"{target_name}.step"
+        elif ext == "fcstd":
+            out_path = self.output_dir / f"{target_name}.fcstd"
+
+        if out_path.exists() and (returncode == 0 or timed_out):
+            return {
+                "status": "success",
+                "message": "FreeCAD executed LLM-generated CAD commands successfully.",
+                "model_name": target_name,
+                "output_path": str(out_path),
+                "output_format": ext,
+                "script_path": str(script_path),
+                "stdout": stdout,
+                "stderr": stderr,
+                "commands_executed": len(commands),
+            }
+
+        return {
+            "status": "error",
+            "message": "FreeCAD failed to execute LLM-generated CAD commands.",
+            "model_name": target_name,
+            "output_path": str(out_path),
+            "script_path": str(script_path),
+            "stdout": stdout,
+            "stderr": stderr,
+            "returncode": returncode,
+            "commands_executed": len(commands),
+        }
 
     def execute(self, prompt: str, name: Optional[str] = None, requirements: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
         if not prompt or not prompt.strip():

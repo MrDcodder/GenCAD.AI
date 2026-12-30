@@ -9,6 +9,7 @@ Pipeline: Image → Preprocessing → OCR → Primitive Detection → Dimension 
 import os
 import json
 import base64
+import shutil
 from typing import Dict, Any, List, Optional, Tuple
 from dataclasses import dataclass, field, asdict
 from enum import Enum
@@ -247,11 +248,16 @@ class OCREngine:
             try:
                 import easyocr
                 self.reader = easyocr.Reader(['en'])
-            except ImportError:
-                # Fallback to pytesseract
+            except Exception:
+                # EasyOCR is optional; use the lighter local Tesseract engine when available.
                 try:
                     import pytesseract
-                    self.reader = "tesseract"
+                    executable = os.environ.get("TESSERACT_CMD") or shutil.which("tesseract")
+                    if not executable or not os.path.isfile(executable):
+                        self.reader = None
+                    else:
+                        pytesseract.pytesseract.tesseract_cmd = executable
+                        self.reader = "tesseract"
                 except ImportError:
                     self.reader = None
         return self.reader

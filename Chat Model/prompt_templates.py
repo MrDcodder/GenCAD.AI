@@ -28,6 +28,7 @@ class PromptTemplate:
     user_template: str
     output_schema: Dict[str, Any]
     examples: List[Dict[str, Any]] = field(default_factory=list)
+    grammar: Optional[str] = None  # GBNF grammar for constrained generation
 
 
 # System prompt shared across all engineering tasks
@@ -351,12 +352,78 @@ Consider: strength, stiffness, weight, corrosion, cost, machinability.""",
 )
 
 
+# ============================================================
+# QWEN-SPECIFIC: GBNF Grammar for CAD Command JSON
+# ============================================================
+QWEN_CAD_COMMAND_GBNF = """
+root ::= whitespace* "{" whitespace* "\"commands\"" whitespace* ":" whitespace* array whitespace* "}" whitespace*
+array ::= "[" whitespace* (object ("," whitespace* object)*)? whitespace* "]"
+object ::= "{" whitespace* "\"operation\"" whitespace* ":" whitespace* string whitespace* "," whitespace* "\"parameters\"" whitespace* ":" whitespace* object_params whitespace* "}" whitespace*
+object_params ::= "{" whitespace* (string_pair ("," whitespace* string_pair)*)? whitespace* "}"
+string_pair ::= string whitespace* ":" whitespace* value
+value ::= string | number | object | array | "true" | "false" | "null"
+string ::= '"' ([^"\\] | '\\\\' ['"\\\\/bfnrt] | '\\\\u' [0-9a-fA-F]{4})* '"'
+number ::= "-"? [0-9]+ ("." [0-9]+)? ([eE] [-+]? [0-9]+)?
+whitespace ::= [ \t\n\r]*
+"""
+
+# Qwen-optimized command generation template with GBNF grammar
+QWEN_COMMAND_GENERATION = PromptTemplate(
+    name="qwen_generate_commands",
+    task_type=TaskType.COMMAND_GENERATION,
+    system_prompt=QWEN_CAD_SYSTEM_PROMPT if 'QWEN_CAD_SYSTEM_PROMPT' in dir() else ENGINEERING_SYSTEM + """
+
+Generate executable FreeCAD command JSON from natural language.
+Each command must have "operation" and "parameters" fields.
+Use exact parameter names from the FreeCAD controller schema.
+Output raw JSON only, no markdown code blocks.""",
+    user_template="""User request: {prompt}
+
+Available operations (with required parameters):
+- create_document: {{"name": "string"}}
+- create_body: {{"body_name": "string"}}
+- create_sketch: {{"id": "string", "body_name": "string"}}
+- add_rectangle: {{"center": [x,y,z], "width": float, "height": float, "sketch_name": "string"}}
+- add_circle: {{"center": [x,y,z], "radius": float, "sketch_name": "string"}}
+- add_line: {{"start_point": [x,y,z], "end_point": [x,y,z], "sketch_name": "string"}}
+- pad: {{"sketch": "string", "length": float, "direction": [x,y,z], "body_name": "string"}}
+- pocket: {{"sketch": "string", "length": float, "direction": [x,y,z], "body_name": "string"}}
+- hole: {{"diameter": float, "positions": [[x,y,z]], "body_name": "string"}}
+- revolve: {{"sketch": "string", "angle": float, "axis": [x,y,z], "body_name": "string"}}
+- fillet: {{"edge_indices": [int], "radius": float, "body_name": "string"}}
+- chamfer: {{"edge_indices": [int], "distance": float, "body_name": "string"}}
+- export_stl: {{"object_name": "string", "file_path": "string"}}
+
+Generate a complete command sequence. Output ONLY valid JSON with a "commands" array.""",
+    output_schema={
+        "type": "object",
+        "properties": {
+            "commands": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "operation": {"type": "string"},
+                        "parameters": {"type": "object"}
+                    },
+                    "required": ["operation", "parameters"]
+                }
+            }
+        },
+        "required": ["commands"]
+    },
+    examples=[],
+    grammar=QWEN_CAD_COMMAND_GBNF,
+)
+
+
 # Registry of all templates
 TEMPLATES = {
     t.name: t for t in [
         REQUIREMENT_EXTRACTION,
         CAD_PLANNING,
         COMMAND_GENERATION,
+        QWEN_COMMAND_GENERATION,
         ERROR_CORRECTION,
         DESIGN_MODIFICATION,
         QUESTION_GENERATION,

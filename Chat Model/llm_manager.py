@@ -14,6 +14,24 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from enum import Enum
 
+try:
+    import yaml
+except ImportError:  # pragma: no cover
+    yaml = None
+
+
+BEHAVIOR_CONFIG_PATH = Path(__file__).resolve().parent / "training" / "behavior_config.yaml"
+
+
+def _load_behavior_config() -> Dict[str, Any]:
+    if yaml is None:
+        return {}
+    try:
+        with BEHAVIOR_CONFIG_PATH.open("r", encoding="utf-8") as fh:
+            return yaml.safe_load(fh) or {}
+    except FileNotFoundError:
+        return {}
+
 
 class ModelBackend(Enum):
     LLAMA_CPP = "llama_cpp"
@@ -25,9 +43,9 @@ class ModelConfig:
     """Configuration for a local LLM model."""
     name: str
     model_path: str
-    n_ctx: int = 4096
-    n_gpu_layers: int = -1  # -1 = all layers on GPU
-    n_threads: int = 4
+    n_ctx: int = 4096          # 4GB VRAM: 4096 context fits with 12 GPU layers
+    n_gpu_layers: int = 12     # Offload ~12 layers to RTX 3050 4GB, rest on CPU
+    n_threads: int = 6         # i5 10th gen sweet spot
     temperature: float = 0.1
     top_p: float = 0.95
     repeat_penalty: float = 1.1
@@ -37,7 +55,7 @@ class ModelConfig:
     # Server config (if using llama-server)
     host: str = "127.0.0.1"
     port: int = 8080
-    backend: ModelBackend = ModelBackend.LLAMA_CPP_SERVER
+    backend: ModelBackend = ModelBackend.LLAMA_CPP  # Prefer direct python binding
 
 
 @dataclass
@@ -64,8 +82,17 @@ class ModelManager:
         self.loaded_models: Dict[str, ModelConfig] = {}
         self.active_model: Optional[str] = None
         self.server_process: Optional[subprocess.Popen] = None
+        self._llama_instances: Dict[str, Any] = {}  # Cached Llama model instances
         self._llama_cpp_available = self._check_llama_cpp()
         self.default_backend = self._detect_backend()
+
+        # Behavior customization (Phase 1): load routing + system prompts
+        self.behavior_config = _load_behavior_config()
+        try:
+            from training.router import TaskRouter  # type: ignore
+            self.router = TaskRouter(BEHAVIOR_CONFIG_PATH)
+        except Exception:
+            self.router = None
     
     def _check_llama_cpp(self) -> bool:
         """Check if llama-cpp-python is available."""
@@ -109,6 +136,90 @@ class ModelManager:
         self.active_model = name
         return config
     
+    def register_qwen_model(self, models_dir: str = "./models") -> Optional[ModelConfig]:
+        """Auto-detect and register a Qwen GGUF model from the models directory."""
+        models_path = Path(models_dir)
+        if not models_path.exists():
+            return None
+        
+        for gguf_file in sorted(models_path.glob("*.gguf")):
+            name_lower = gguf_file.stem.lower()
+            if "qwen" in name_lower:
+                config = self.register_model(
+                    name=gguf_file.stem,
+                    model_path=str(gguf_file.resolve()),
+                    n_ctx=4096,
+                    n_gpu_layers=12,
+                    n_threads=6,
+                    temperature=0.1,
+                    backend=ModelBackend.LLAMA_CPP,
+                )
+                return config
+        return None
+
+    # ------------------------------------------------------------------
+    # Behavior customization (Phase 1): routing + system prompts
+    # ------------------------------------------------------------------
+    def classify_route(self, user_input: str) -> str:
+        """Classify user input as 'minor' (slim prompt) or 'full' (CAD pipeline)."""
+        if self.router is not None:
+            return self.router.classify(user_input)
+        return self.behavior_config.get("routing", {}).get("default_route", "full")
+
+    def get_system_prompt(self, route: str) -> str:
+        """Return the system prompt for a given route."""
+        if self.router is not None:
+            return self.router.get_system_prompt(route)
+        cfg = self.behavior_config
+        if route == "minor":
+            return cfg.get("minor_system_prompt", "")
+        return cfg.get("full_system_prompt", QWEN_CAD_SYSTEM_PROMPT)
+
+    def get_few_shot(self) -> str:
+        """Return few-shot examples block for the full CAD route."""
+        if self.router is not None:
+            return self.router.get_few_shot()
+        examples = self.behavior_config.get("few_shot_examples", [])
+        if not examples:
+            return ""
+        blocks = [f"User: {ex['input']}\nAssistant: {ex['output']}" for ex in examples]
+        return "\n\n".join(blocks)
+
+    def get_generation_config(self) -> GenerationConfig:
+        """Return GenerationConfig from behavior config defaults."""
+        gen = self.behavior_config.get("generation", {})
+        return GenerationConfig(
+            max_tokens=gen.get("max_tokens", 2048),
+            temperature=gen.get("temperature", 0.1),
+            top_p=gen.get("top_p", 0.95),
+            repeat_penalty=gen.get("repeat_penalty", 1.1),
+            stop=gen.get("stop_sequences", []),
+        )
+
+    def build_behavioral_prompt(self, user_input: str, route: Optional[str] = None) -> str:
+        """Build a full prompt: system + few-shot + user, wrapped for Qwen chat template."""
+        if route is None:
+            route = self.classify_route(user_input)
+
+        system_prompt = self.get_system_prompt(route)
+        few_shot = self.get_few_shot()
+
+        parts = []
+        if system_prompt:
+            parts.append(system_prompt)
+        if few_shot and route == "full":
+            parts.append("\n\nExamples:\n" + few_shot)
+        parts.append(f"\n\nUser: {user_input}\nAssistant:")
+
+        prompt = "\n".join(parts)
+
+        # Qwen chat-template wrapping
+        if "qwen" in (self.active_model or "").lower():
+            prompt = self._format_for_qwen(prompt)
+
+        return prompt
+
+
     def start_server(self, model_name: str) -> bool:
         """Start llama-server for a model."""
         if model_name not in self.loaded_models:
@@ -166,7 +277,13 @@ class ModelManager:
             self.server_process.wait(timeout=5)
             self.server_process = None
         self.active_model = None
+        # Clear cached Llama instances to free VRAM
+        self._llama_instances.clear()
     
+    def _format_for_qwen(self, prompt: str) -> str:
+        """Wrap prompt in Qwen 2.5 chat template format."""
+        return f" user\n{prompt}\n\n assistant:"
+
     def generate(self, prompt: str, config: GenerationConfig = None, 
                  model_name: str = None) -> Dict[str, Any]:
         """Generate text using the active model."""
@@ -176,6 +293,10 @@ class ModelManager:
         
         config = config or GenerationConfig()
         model_config = self.loaded_models[model_name]
+
+        # Qwen models need chat template formatting
+        if model_name and "qwen" in model_name.lower():
+            prompt = self._format_for_qwen(prompt)
 
         if model_config.backend == ModelBackend.LLAMA_CPP_SERVER and not self._check_llama_server():
             model_config.backend = ModelBackend.LLAMA_CPP
@@ -220,17 +341,24 @@ class ModelManager:
     
     def _generate_via_python(self, prompt: str, config: GenerationConfig,
                              model_config: ModelConfig) -> Dict[str, Any]:
-        """Generate via llama-cpp-python."""
+        """Generate via llama-cpp-python. Caches the Llama instance for reuse."""
         import llama_cpp
         
-        llm = llama_cpp.Llama(
-            model_path=model_config.model_path,
-            n_ctx=model_config.n_ctx,
-            n_gpu_layers=model_config.n_gpu_layers,
-            n_threads=model_config.n_threads,
-            verbose=model_config.verbose,
-            seed=model_config.seed,
-        )
+        model_key = model_config.model_path
+        
+        # Reuse cached Llama instance if available (avoids reloading 4.5GB model each request)
+        if model_key in self._llama_instances:
+            llm = self._llama_instances[model_key]
+        else:
+            llm = llama_cpp.Llama(
+                model_path=model_config.model_path,
+                n_ctx=model_config.n_ctx,
+                n_gpu_layers=model_config.n_gpu_layers,
+                n_threads=model_config.n_threads,
+                verbose=model_config.verbose,
+                seed=model_config.seed,
+            )
+            self._llama_instances[model_key] = llm
         
         try:
             result = llm(
@@ -302,8 +430,45 @@ class ModelManager:
         """
 
 
+# Qwen 2.5 Coder system prompt optimized for CAD command generation (concise for 4K context)
+QWEN_CAD_SYSTEM_PROMPT = """You are an expert FreeCAD automation engineer. Convert natural language CAD requests into precise JSON command sequences.
+
+Rules:
+- Output ONLY valid JSON, no markdown code blocks
+- Use metric units (mm)
+- Follow FreeCAD order: create_document -> create_body -> create_sketch -> add geometry -> pad/pocket/hole -> export_stl
+- Use reasonable defaults for missing info, note assumptions
+- All dimensions in millimeters, use floats (e.g. 50.0)
+- Valid operations: create_document, create_body, create_sketch, add_rectangle, add_circle, add_line, pad, pocket, hole, revolve, fillet, chamfer, export_stl"""
+
+QWEN_CAD_COMMAND_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "commands": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "operation": {"type": "string"},
+                    "parameters": {"type": "object"}
+                },
+                "required": ["operation", "parameters"]
+            }
+        },
+        "part_type": {"type": "string"},
+        "notes": {"type": "string"}
+    },
+    "required": ["commands"]
+}
+
 # Recommended models for engineering/CAD
 RECOMMENDED_MODELS = {
+    "qwen2.5-coder-7b-instruct": {
+        "url": "https://huggingface.co/bartowski/Qwen2.5-Coder-7B-Instruct-GGUF/resolve/main/Qwen2.5-Coder-7B-Instruct-Q4_K_M.gguf",
+        "size": "4.5 GB",
+        "params": "7B",
+        "description": "Qwen 2.5 Coder 7B - best code generation, ideal for CAD commands (requires 4GB+ VRAM with GPU offload)"
+    },
     "phi-3-mini-4k-instruct": {
         "url": "https://huggingface.co/microsoft/Phi-3-mini-4k-instruct-gguf/resolve/main/Phi-3-mini-4k-instruct-q4.gguf",
         "size": "2.3 GB",

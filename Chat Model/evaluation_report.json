@@ -1,0 +1,28 @@
+{
+  "total": 231,
+  "correct": 109,
+  "accuracy": 0.4719,
+  "avg_latency_ms": 0.89,
+  "accept_count": 129,
+  "reject_count": 13,
+  "clarify_count": 81,
+  "unsupported_count": 8,
+  "fallback_count": 0,
+  "false_accept": 0,
+  "false_reject": 24,
+  "false_accept_rate": 0.0,
+  "false_reject_rate": 0.1039,
+  "precision_supported_cad": 0.9767,
+  "recall_supported_cad": 0.84,
+  "f1_supported_cad": 0.9032,
+  "per_category_accuracy": {
+    "cad_design": 0.884,
+    "cad_modification": 0.375,
+    "cad_knowledge": 0.452,
+    "cad_troubleshooting": 0.125,
+    "engineering_parameters": 0.1,
+    "non_cad": 0.293,
+    "unsupported_cad": 0.4,
+    "ambiguous": 1.0
+  }
+}

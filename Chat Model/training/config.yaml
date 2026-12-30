@@ -1,0 +1,72 @@
+# Qwen 2.5 Coder 7B — QLoRA fine-tuning config for CAD command generation
+# Adjust to match your GPU VRAM. 7B Q4_K_M currently loaded in the UI is ~4.5 GB;
+# the unquantized base model needs more VRAM for training. QLoRA keeps it manageable.
+
+model:
+  # Base HuggingFace model (unquantized safetensors). Download this before training.
+  name_or_path: "Qwen/Qwen2.5-Coder-7B-Instruct"
+  # Alternative local path if you already downloaded it:
+  # name_or_path: "./models/qwen2.5-coder-7b-instruct"
+
+dataset:
+  train_file: "datasets/train.jsonl"
+  validation_file: "datasets/validation.jsonl"
+  test_file: "datasets/test.jsonl"
+  # Format: {"instruction": "...", "input": "...", "output": "..."}
+  # See dataset_format.md
+
+lora:
+  r: 16
+  lora_alpha: 32
+  lora_dropout: 0.05
+  bias: "none"
+  task_type: "CAUSAL_LM"
+  # Target Qwen 2.5 attention modules
+  target_modules:
+    - "q_proj"
+    - "k_proj"
+    - "v_proj"
+    - "o_proj"
+    - "gate_proj"
+    - "up_proj"
+    - "down_proj"
+
+qlora:
+  load_in_4bit: true
+  bnb_4bit_compute_dtype: "bfloat16"
+  bnb_4bit_quant_type: "nf4"
+  bnb_4bit_use_double_quant: true
+
+training:
+  output_dir: "./models/qwen2.5-coder-7b-cad-lora"
+  num_train_epochs: 3
+  per_device_train_batch_size: 1
+  per_device_eval_batch_size: 1
+  gradient_accumulation_steps: 8          # effective batch = 8
+  learning_rate: 2.0e-4
+  lr_scheduler_type: "cosine"
+  warmup_steps: 50
+  weight_decay: 0.01
+  logging_steps: 10
+  save_steps: 100
+  eval_steps: 100
+  save_total_limit: 3
+  fp16: false
+  bf16: true
+  gradient_checkpointing: true
+  max_seq_length: 4096
+  packing: false
+
+export:
+  # After training, merge adapter into base and quantize to GGUF
+  merge_output_dir: "./models/qwen2.5-coder-7b-cad-merged"
+  gguf_output_path: "../llama-b13683-bin-win-cuda-12.4-x64/qwen2.5-coder-7b-cad-instruct-q4_k_m.gguf"
+  gguf_quant_type: "q4_k_m"          # match your current UI model quantization
+  llama_cpp_dir: "../llama-b13683-bin-win-cuda-12.4-x64"
+
+hardware:
+  # Set to your actual GPU. Example values:
+  #   "cuda:0"   (single NVIDIA GPU)
+  #   "auto"     (let torch pick)
+  device: "cuda:0"
+  num_gpus: 1

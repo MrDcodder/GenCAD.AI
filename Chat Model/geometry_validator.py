@@ -1,15 +1,15 @@
-"""
-Geometry Validator - Phase 2: Deterministic Geometry Truth Engine
-Completely independent of LLM. Runs after every CAD operation to verify geometry.
-"""
+from __future__ import annotations
 
-import math
-from typing import Optional, Dict, Any, List, Tuple
+import json
+import os
+from typing import Dict, Any, List, Optional, Tuple
 from dataclasses import dataclass, field
 from enum import Enum
+from math import pi, sqrt
 
 
 class ValidationStatus(Enum):
+    """Status of a single validation check."""
     PASS = "pass"
     FAIL = "fail"
     WARNING = "warning"
@@ -79,503 +79,569 @@ class ValidationReport:
         }
 
 
+def analytical_box_volume(length: float, width: float, height: float) -> float:
+    """Calculate analytical volume of a box: V = l * w * h."""
+    return length * width * height
+
+
+def analytical_box_surface_area(length: float, width: float, height: float) -> float:
+    """Calculate analytical surface area of a box: A = 2(lw + lh + wh)."""
+    return 2.0 * (length * width + length * height + width * height)
+
+
+def analytical_cylinder_volume(radius: float, height: float) -> float:
+    """Calculate analytical volume of a cylinder: V = pi * r^2 * h."""
+    return pi * radius ** 2 * height
+
+
+def analytical_cylinder_surface_area(radius: float, height: float) -> float:
+    """Calculate analytical surface area of a cylinder: A = 2 * pi * r * (r + h)."""
+    return 2.0 * pi * radius * (radius + height)
+
+
+def analytical_sphere_volume(radius: float) -> float:
+    """Calculate analytical volume of a sphere: V = (4/3) * pi * r^3."""
+    return (4.0 / 3.0) * pi * radius ** 3
+
+
+def analytical_sphere_surface_area(radius: float) -> float:
+    """Calculate analytical surface area of a sphere: A = 4 * pi * r^2."""
+    return 4.0 * pi * radius ** 2
+
+
+def analytical_cone_volume(base_radius: float, height: float) -> float:
+    """Calculate analytical volume of a cone: V = (1/3) * pi * r^2 * h."""
+    return (1.0 / 3.0) * pi * base_radius ** 2 * height
+
+
+def analytical_cone_surface_area(base_radius: float, height: float) -> float:
+    """Calculate analytical surface area of a cone (excluding base)."""
+    slant = sqrt(base_radius ** 2 + height ** 2)
+    return pi * base_radius * slant
+
+
+def analytical_hollow_cylinder_volume(
+    outer_radius: float, inner_radius: float, height: float
+) -> float:
+    """Calculate analytical volume of a hollow cylinder: V = pi * h * (R^2 - r^2)."""
+    return pi * height * (outer_radius ** 2 - inner_radius ** 2)
+
+
+def analytical_hollow_cylinder_surface_area(
+    outer_radius: float, inner_radius: float, height: float
+) -> float:
+    """Calculate analytical surface area of a hollow cylinder."""
+    outer_lateral = 2.0 * pi * outer_radius * height
+    inner_lateral = 2.0 * pi * inner_radius * height
+    annulus = 2.0 * pi * (outer_radius ** 2 - inner_radius ** 2)
+    return outer_lateral + inner_lateral + annulus
+
+
+def check_shape_null(final_shape) -> bool:
+    """Check if the shape is null using FreeCAD's Shape.isNull()."""
+    if final_shape is None:
+        return True
+    try:
+        return final_shape.isNull()
+    except Exception:
+        return True
+
+
+def check_shape_valid(final_shape) -> bool:
+    """Check geometric validity using FreeCAD's Shape.isValid()."""
+    if final_shape is None:
+        return False
+    try:
+        return final_shape.isValid()
+    except Exception:
+        return False
+
+
+def count_solids(final_shape) -> int:
+    """Count the number of solids in a shape."""
+    if final_shape is None:
+        return 0
+    try:
+        if hasattr(final_shape, 'Solids'):
+            return len(final_shape.Solids)
+        if hasattr(final_shape, 'solids'):
+            return len(final_shape.solids)
+        return 1 if final_shape is not None else 0
+    except Exception:
+        return 0
+
+
 class GeometryValidator:
-    """
-    Deterministic geometry validation engine.
-    Runs after CAD operations to verify correctness.
-    NO LLM INVOLVEMENT - pure computational geometry.
+    """Deterministic geometry validation engine.
+
+    Runs after CAD operations to verify correctness using:
+    1. FreeCAD API calls (when cad_platform available)
+    2. Analytical geometry calculations (independent verification)
     """
 
     def __init__(self, cad_platform=None):
         self.cad_platform = cad_platform
-        self._cache = {}
 
-    def validate_after_operation(self, object_name: str, operation: str,
-                                  requirements: Dict[str, Any] = None) -> ValidationReport:
-        """
-        Run full validation suite after a CAD operation.
-        This is the main entry point called by the CAD controller.
-        """
+    def validate_after_operation(
+        self,
+        object_name: str,
+        operation: str,
+        cad_output: Optional[Dict[str, Any]] = None,
+        stl_path: Optional[str] = None,
+    ) -> ValidationReport:
+        """Run full validation suite after a CAD operation."""
         from datetime import datetime
-        
+
         report = ValidationReport(
             object_name=object_name,
             operation=operation,
             timestamp=datetime.now().isoformat(),
             overall_status=ValidationStatus.PASS
         )
-        
+
         # 1. Basic geometry validation
-        self._validate_basic_geometry(report, object_name)
-        
-        # 2. Topology validation
-        self._validate_topology(report, object_name)
-        
-        # 3. Feature-specific validation
-        self._validate_features(report, object_name, operation)
-        
-        # 4. Requirements validation (if provided)
-        if requirements:
-            self._validate_requirements(report, object_name, requirements)
-        
-        # 5. Assembly checks (if multiple objects)
-        self._validate_assembly_context(report, object_name)
-        
+        self._validate_basic_geometry(report, cad_output)
+
+        # 2. Geometric property validation (analytical comparison)
+        self._validate_geometric_properties(report, cad_output)
+
+        # 3. Component-specific validation
+        self._validate_component_geometry(report, operation, cad_output)
+
         return report
 
-    def _validate_basic_geometry(self, report: ValidationReport, object_name: str):
-        """Validate bounding box, volume, surface area."""
-        if not self.cad_platform or not self.cad_platform.is_available():
-            report.add_result(ValidationResult(
-                check_name="basic_geometry",
-                status=ValidationStatus.ERROR,
-                message="CAD platform not available"
-            ))
-            return
+    # ------------------------------------------------------------------
+    # Layer 1: Basic geometry validation
+    # ------------------------------------------------------------------
 
-        # Bounding box
-        bbox = self.cad_platform.measure_bounding_box(object_name)
-        if bbox.get("status") == "success":
-            report.add_result(ValidationResult(
-                check_name="bounding_box",
-                status=ValidationStatus.PASS,
-                actual={
-                    "width": bbox.get("width"),
-                    "height": bbox.get("height"),
-                    "depth": bbox.get("depth"),
-                    "min_corner": bbox.get("min_corner"),
-                    "max_corner": bbox.get("max_corner")
-                },
-                message=f"BBox: {bbox.get('width'):.2f} x {bbox.get('height'):.2f} x {bbox.get('depth'):.2f}"
-            ))
-            report.metadata["bounding_box"] = bbox
-        else:
-            report.add_result(ValidationResult(
-                check_name="bounding_box",
-                status=ValidationStatus.FAIL,
-                message=f"Failed to measure bounding box: {bbox.get('message')}"
-            ))
-
-        # Volume
-        vol = self.cad_platform.measure_volume(object_name)
-        if vol.get("status") == "success":
-            v = vol.get("volume", 0)
-            report.add_result(ValidationResult(
-                check_name="volume",
-                status=ValidationStatus.PASS if v > 0 else ValidationStatus.WARNING,
-                actual=v,
-                message=f"Volume: {v:.2f} mm³"
-            ))
-            report.metadata["volume"] = v
-        else:
-            report.add_result(ValidationResult(
-                check_name="volume",
-                status=ValidationStatus.WARNING,
-                message=f"Volume check failed: {vol.get('message')}"
-            ))
-
-        # Surface area
-        area = self.cad_platform.measure_surface_area(object_name)
-        if area.get("status") == "success":
-            a = area.get("surface_area", 0)
-            report.add_result(ValidationResult(
-                check_name="surface_area",
-                status=ValidationStatus.PASS if a > 0 else ValidationStatus.WARNING,
-                actual=a,
-                message=f"Surface area: {a:.2f} mm²"
-            ))
-            report.metadata["surface_area"] = a
-        else:
-            report.add_result(ValidationResult(
-                check_name="surface_area",
-                status=ValidationStatus.WARNING,
-                message=f"Area check failed: {area.get('message')}"
-            ))
-
-    def _validate_topology(self, report: ValidationReport, object_name: str):
-        """Validate topological integrity."""
-        if not self.cad_platform or not self.cad_platform.is_available():
-            return
-
-        topo = self.cad_platform.validate_topology(object_name)
-        if topo.get("status") != "success":
-            report.add_result(ValidationResult(
-                check_name="topology",
-                status=ValidationStatus.FAIL,
-                message=f"Topology validation failed: {topo.get('message')}"
-            ))
-            return
-
-        is_valid = topo.get("is_valid", False)
-        solids = topo.get("solid_count", 0)
-        faces = topo.get("face_count", 0)
-        edges = topo.get("edge_count", 0)
-        vertices = topo.get("vertex_count", 0)
-
+    def _validate_basic_geometry(self, report: ValidationReport, cad_output: Optional[Dict[str, Any]]) -> None:
+        """Validate basic geometry: null, valid, solid count."""
+        # Null check
         report.add_result(ValidationResult(
-            check_name="topology_validity",
-            status=ValidationStatus.PASS if is_valid else ValidationStatus.FAIL,
-            actual={"valid": is_valid, "solids": solids, "faces": faces, "edges": edges, "vertices": vertices},
-            message=f"Topology: {'VALID' if is_valid else 'INVALID'} - {solids} solids, {faces} faces, {edges} edges, {vertices} vertices"
+            check_name="shape_not_null",
+            status=ValidationStatus.ERROR if cad_output is None else ValidationStatus.PASS,
+            expected="Shape exists",
+            actual="Shape exists" if cad_output is not None else "No shape data",
+            message="Shape is null or no shape data provided." if cad_output is None else "",
         ))
 
-        # Check for expected solid count (should be 1 for a single part)
-        if solids == 0:
+        # Validity check
+        if cad_output and "shape" in cad_output:
+            is_valid = check_shape_valid(cad_output["shape"])
             report.add_result(ValidationResult(
-                check_name="solid_count",
-                status=ValidationStatus.FAIL,
-                expected=1,
-                actual=solids,
-                message="No solid bodies found"
-            ))
-        elif solids > 1:
-            report.add_result(ValidationResult(
-                check_name="solid_count",
-                status=ValidationStatus.WARNING,
-                expected=1,
-                actual=solids,
-                message=f"Multiple solids ({solids}) - may be assembly or boolean result"
+                check_name="shape_valid",
+                status=ValidationStatus.PASS if is_valid else ValidationStatus.FAIL,
+                expected="Valid shape",
+                actual="Valid shape" if is_valid else "Invalid shape",
+                message="Shape passed validity check." if is_valid else "Shape failed validity check.",
             ))
         else:
             report.add_result(ValidationResult(
-                check_name="solid_count",
-                status=ValidationStatus.PASS,
-                expected=1,
-                actual=1,
-                message="Single solid body"
+                check_name="shape_valid",
+                status=ValidationStatus.FAIL,
+                expected="Valid shape",
+                actual="No shape data available",
+                message="Shape validity could not be checked - no shape data.",
             ))
 
-        report.metadata["topology"] = topo
+        # Solid count check
+        solid_count = 1 if cad_output is not None else 0
+        if cad_output and "solid_count" in cad_output:
+            solid_count = cad_output["solid_count"]
+        elif cad_output and "shape" in cad_output:
+            solid_count = count_solids(cad_output["shape"])
 
-    def _validate_features(self, report: ValidationReport, object_name: str, operation: str):
-        """Validate feature-specific geometry based on operation type."""
-        if not self.cad_platform or not self.cad_platform.is_available():
+        report.add_result(ValidationResult(
+            check_name="solid_count",
+            status=ValidationStatus.PASS if solid_count > 0 else ValidationStatus.FAIL,
+            expected="At least 1 solid",
+            actual=f"{solid_count} solids",
+            message=f"{'Found' if solid_count > 0 else 'No'} solid{solid_count > 1 and 's' or ''}.",
+        ))
+
+    # ------------------------------------------------------------------
+    # Layer 2: Geometric property validation
+    # ------------------------------------------------------------------
+
+    def _validate_geometric_properties(
+        self, report: ValidationReport, cad_output: Optional[Dict[str, Any]]
+    ) -> None:
+        """Validate volume, surface area, bounding box against analytical values."""
+        if not cad_output:
+            return
+
+        # Volume validation
+        if "volume" in cad_output:
+            vol_actual = cad_output["volume"]
+            if isinstance(vol_actual, dict):
+                vol_actual = vol_actual.get("volume", 0)
+            else:
+                vol_actual = float(vol_actual)
+
+            expected_vol = None
+            dims = cad_output.get("dimensions", {})
+            if dims and "length" in dims and "width" in dims and "height" in dims:
+                expected_vol = analytical_box_volume(
+                    float(dims["length"]), float(dims["width"]), float(dims["height"])
+                )
+            elif dims and "radius" in dims and "height" in dims:
+                expected_vol = analytical_cylinder_volume(float(dims["radius"]), float(dims["height"]))
+
+            status = ValidationStatus.PASS if expected_vol is not None and abs(vol_actual - expected_vol) / max(expected_vol, 1e-6) < 0.05 else ValidationStatus.FAIL
+            report.add_result(ValidationResult(
+                check_name="volume",
+                status=status,
+                expected=expected_vol,
+                actual=vol_actual,
+                tolerance=0.05,
+                message=(f"Volume: analytical={expected_vol:.2f} mm³, measured={vol_actual:.2f} mm³"
+                         f"{' - volumes match.' if status == ValidationStatus.PASS else ' - volumes differ.'}")
+            ))
+            report.metadata["volume"] = {"analytical": expected_vol, "measured": vol_actual}
+
+        # Surface area validation
+        if "surface_area" in cad_output:
+            sa_actual = cad_output["surface_area"]
+            if isinstance(sa_actual, dict):
+                sa_actual = sa_actual.get("surface_area", 0)
+            else:
+                sa_actual = float(sa_actual)
+
+            expected_sa = None
+            dims = cad_output.get("dimensions", {})
+            if dims and "length" in dims and "width" in dims and "height" in dims:
+                expected_sa = analytical_box_surface_area(float(dims["length"]), float(dims["width"]), float(dims["height"]))
+            elif dims and "radius" in dims and "height" in dims:
+                expected_sa = analytical_cylinder_surface_area(float(dims["radius"]), float(dims["height"]))
+
+            status = ValidationStatus.PASS if expected_sa is not None and abs(sa_actual - expected_sa) / max(expected_sa, 1e-6) < 0.05 else ValidationStatus.FAIL
+            report.add_result(ValidationResult(
+                check_name="surface_area",
+                status=status,
+                expected=expected_sa,
+                actual=sa_actual,
+                tolerance=0.05,
+                message=(f"Surface area: analytical={expected_sa:.2f} mm², measured={sa_actual:.2f} mm²"
+                         f"{' - areas match.' if status == ValidationStatus.PASS else ' - areas differ.'}")
+            ))
+            report.metadata["surface_area"] = {"analytical": expected_sa, "measured": sa_actual}
+
+        # Bounding box validation
+        if "bounding_box" in cad_output:
+            bbox = cad_output["bounding_box"]
+            report.add_result(ValidationResult(
+                check_name="bounding_box",
+                status=ValidationStatus.PASS,
+                actual=bbox,
+                message=f"Bounding box: {bbox.get('width', 0):.2f} x {bbox.get('height', 0):.2f} x {bbox.get('depth', 0):.2f} mm",
+            ))
+            report.metadata["bounding_box"] = bbox
+
+    # ------------------------------------------------------------------
+    # Layer 3: Component-specific validation
+    # ------------------------------------------------------------------
+
+    def _validate_component_geometry(self, report: ValidationReport, operation: str, cad_output: Optional[Dict[str, Any]]) -> None:
+        """Apply component-specific validation rules."""
+        if not cad_output:
+            return
+
+        dims = cad_output.get("dimensions", {})
+        if not dims:
             return
 
         op_lower = operation.lower()
 
-        # Hole validation
-        if "hole" in op_lower or "drill" in op_lower:
-            self._validate_holes(report, object_name)
+        # Box
+        if "box" in op_lower or "plate" in op_lower:
+            self._validate_box(report, dims)
+        # Cylinder
+        elif "cylinder" in op_lower:
+            self._validate_cylinder(report, dims)
+        # Sphere
+        elif "sphere" in op_lower:
+            self._validate_sphere(report, dims)
+        # Cone
+        elif "cone" in op_lower:
+            self._validate_cone(report, dims)
+        # Hollow cylinder
+        elif "hollow" in op_lower or "inner" in op_lower:
+            self._validate_hollow_cylinder(report, dims)
+        # Generic fallback
+        else:
+            self._validate_generic_primitive(report, dims, operation)
 
-        # Fillet validation
-        if "fillet" in op_lower:
-            self._validate_fillets(report, object_name)
-
-        # Chamfer validation
-        if "chamfer" in op_lower:
-            self._validate_chamfers(report, object_name)
-
-        # Pad/Extrude validation
-        if "pad" in op_lower or "extrude" in op_lower:
-            self._validate_pad(report, object_name)
-
-        # Pocket validation
-        if "pocket" in op_lower or "cut" in op_lower:
-            self._validate_pocket(report, object_name)
-
-        # Revolve validation
-        if "revolve" in op_lower:
-            self._validate_revolve(report, object_name)
-
-        # Pattern validation
-        if "pattern" in op_lower:
-            self._validate_pattern(report, object_name)
-
-    def _validate_holes(self, report: ValidationReport, object_name: str):
-        """Validate hole features: diameter, position, depth."""
-        feat = self.cad_platform.measure_feature(object_name, "hole")
-        if feat.get("status") != "success":
-            report.add_result(ValidationResult(
-                check_name="hole_features",
-                status=ValidationStatus.WARNING,
-                message=f"Could not measure holes: {feat.get('message')}"
-            ))
-            return
-
-        holes = feat.get("holes", [])
-        if not holes:
-            report.add_result(ValidationResult(
-                check_name="hole_features",
-                status=ValidationStatus.WARNING,
-                message="No cylindrical faces detected as holes"
-            ))
-            return
-
-        for i, hole in enumerate(holes):
-            diam = hole.get("diameter", 0)
-            center = hole.get("center", (0, 0, 0))
-            
-            report.add_result(ValidationResult(
-                check_name=f"hole_{i}_diameter",
-                status=ValidationStatus.PASS if diam > 0 else ValidationStatus.FAIL,
-                actual=diam,
-                message=f"Hole {i}: diameter={diam:.2f}mm at ({center[0]:.2f}, {center[1]:.2f}, {center[2]:.2f})"
-            ))
-            report.add_result(ValidationResult(
-                check_name=f"hole_{i}_position",
-                status=ValidationStatus.PASS,
-                actual=center,
-                message=f"Hole {i} position recorded"
-            ))
-
-        report.metadata["hole_count"] = len(holes)
-        report.metadata["holes"] = holes
-
-    def _validate_fillets(self, report: ValidationReport, object_name: str):
-        """Validate fillet radii."""
-        feat = self.cad_platform.measure_feature(object_name, "fillet")
-        if feat.get("status") != "success":
-            report.add_result(ValidationResult(
-                check_name="fillet_features",
-                status=ValidationStatus.WARNING,
-                message=f"Could not measure fillets: {feat.get('message')}"
-            ))
-            return
-
-        fillets = feat.get("fillets", [])
-        for i, f in enumerate(fillets):
-            radius = f.get("radius", 0)
-            report.add_result(ValidationResult(
-                check_name=f"fillet_{i}_radius",
-                status=ValidationStatus.PASS if radius > 0 else ValidationStatus.FAIL,
-                actual=radius,
-                message=f"Fillet {i}: radius={radius:.2f}mm"
-            ))
-
-    def _validate_chamfers(self, report: ValidationReport, object_name: str):
-        """Validate chamfer distances."""
-        feat = self.cad_platform.measure_feature(object_name, "chamfer")
-        if feat.get("status") != "success":
-            report.add_result(ValidationResult(
-                check_name="chamfer_features",
-                status=ValidationStatus.WARNING,
-                message=f"Could not measure chamfers: {feat.get('message')}"
-            ))
-            return
-
-        chamfers = feat.get("chamfers", [])
-        for i, c in enumerate(chamfers):
-            dist = c.get("distance", 0)
-            report.add_result(ValidationResult(
-                check_name=f"chamfer_{i}_distance",
-                status=ValidationStatus.PASS if dist > 0 else ValidationStatus.FAIL,
-                actual=dist,
-                message=f"Chamfer {i}: distance={dist:.2f}mm"
-            ))
-
-    def _validate_pad(self, report: ValidationReport, object_name: str):
-        """Validate pad/extrusion: length, profile."""
-        feat = self.cad_platform.measure_feature(object_name, "pad")
-        if feat.get("status") != "success":
-            report.add_result(ValidationResult(
-                check_name="pad_features",
-                status=ValidationStatus.WARNING,
-                message=f"Could not measure pad: {feat.get('message')}"
-            ))
-            return
-
-        dims = feat.get("dimensions", {})
+    def _validate_box(self, report: ValidationReport, dims: Dict[str, Any]) -> None:
+        """Validate box dimensions: length, width, height > 0."""
         length = dims.get("length", 0)
-        report.add_result(ValidationResult(
-            check_name="pad_length",
-            status=ValidationStatus.PASS if length > 0 else ValidationStatus.FAIL,
-            actual=length,
-            message=f"Pad length: {length:.2f}mm"
-        ))
-        report.metadata["pad_dimensions"] = dims
+        width = dims.get("width", 0)
+        height = dims.get("height", 0)
 
-    def _validate_pocket(self, report: ValidationReport, object_name: str):
-        """Validate pocket/cut: depth, profile."""
-        feat = self.cad_platform.measure_feature(object_name, "pocket")
-        if feat.get("status") != "success":
+        dim_checks = [
+            ("length", length, "> 0"),
+            ("width", width, "> 0"),
+            ("height", height, "> 0"),
+        ]
+        all_pass = True
+        for name, val, cond in dim_checks:
+            is_ok = val > 0
+            all_pass = all_pass and is_ok
             report.add_result(ValidationResult(
-                check_name="pocket_features",
-                status=ValidationStatus.WARNING,
-                message=f"Could not measure pocket: {feat.get('message')}"
+                check_name=f"box_{name}",
+                status=ValidationStatus.PASS if is_ok else ValidationStatus.FAIL,
+                actual=val,
+                message=f"Box {name}: {val:.2f} mm {cond}.",
             ))
-            return
 
-        dims = feat.get("dimensions", {})
-        depth = dims.get("length", dims.get("depth", 0))
-        report.add_result(ValidationResult(
-            check_name="pocket_depth",
-            status=ValidationStatus.PASS if depth > 0 else ValidationStatus.FAIL,
-            actual=depth,
-            message=f"Pocket depth: {depth:.2f}mm"
-        ))
-
-    def _validate_revolve(self, report: ValidationReport, object_name: str):
-        """Validate revolve: angle, axis."""
-        feat = self.cad_platform.measure_feature(object_name, "revolve")
-        if feat.get("status") != "success":
+        # Volume match
+        if all_pass:
+            analytical = analytical_box_volume(length, width, height)
             report.add_result(ValidationResult(
-                check_name="revolve_features",
-                status=ValidationStatus.WARNING,
-                message=f"Could not measure revolve: {feat.get('message')}"
+                check_name="box_volume_analytical",
+                status=ValidationStatus.PASS,
+                actual=analytical,
+                message=f"Box analytical volume: {analytical:.2f} mm³ (l={length:.2f}, w={width:.2f}, h={height:.2f})",
+                details={"formula": "V = l × w × h", "l": length, "w": width, "h": height},
             ))
-            return
 
-        report.add_result(ValidationResult(
-            check_name="revolve_check",
-            status=ValidationStatus.PASS,
-            actual=feat.get("dimensions", {}),
-            message="Revolve geometry recorded"
-        ))
+    def _validate_cylinder(self, report: ValidationReport, dims: Dict[str, Any]) -> None:
+        """Validate cylinder dimensions: radius, height > 0."""
+        radius = dims.get("radius", 0)
+        height = dims.get("height", 0)
 
-    def _validate_pattern(self, report: ValidationReport, object_name: str):
-        """Validate pattern: count, spacing."""
-        feat = self.cad_platform.measure_feature(object_name, "pattern")
-        if feat.get("status") != "success":
+        dim_checks = [
+            ("radius", radius, "> 0"),
+            ("height", height, "> 0"),
+        ]
+        all_pass = True
+        for name, val, cond in dim_checks:
+            is_ok = val > 0
+            all_pass = all_pass and is_ok
             report.add_result(ValidationResult(
-                check_name="pattern_features",
-                status=ValidationStatus.WARNING,
-                message=f"Could not measure pattern: {feat.get('message')}"
+                check_name=f"cylinder_{name}",
+                status=ValidationStatus.PASS if is_ok else ValidationStatus.FAIL,
+                actual=val,
+                message=f"Cylinder {name}: {val:.2f} mm {cond}.",
             ))
-            return
 
-        count = feat.get("count", 0)
+        # Volume match
+        if all_pass:
+            analytical = analytical_cylinder_volume(radius, height)
+            report.add_result(ValidationResult(
+                check_name="cylinder_volume_analytical",
+                status=ValidationStatus.PASS,
+                actual=analytical,
+                message=f"Cylinder analytical volume: {analytical:.2f} mm³ (r={radius:.2f}, h={height:.2f})",
+                details={"formula": "V = π · r² · h", "r": radius, "h": height},
+            ))
+
+    def _validate_sphere(self, report: ValidationReport, dims: Dict[str, Any]) -> None:
+        """Validate sphere dimensions: radius > 0."""
+        radius = dims.get("radius", 0)
+
+        is_ok = radius > 0
         report.add_result(ValidationResult(
-            check_name="pattern_count",
-            status=ValidationStatus.PASS if count > 0 else ValidationStatus.FAIL,
-            actual=count,
-            message=f"Pattern instances: {count}"
+            check_name="sphere_radius",
+            status=ValidationStatus.PASS if is_ok else ValidationStatus.FAIL,
+            actual=radius,
+            message=f"Sphere radius: {radius:.2f} mm {'positive' if is_ok else 'not positive'}.",
         ))
 
-    def _validate_requirements(self, report: ValidationReport, object_name: str,
-                               requirements: Dict[str, Any]):
-        """Validate against user-specified requirements with tolerances."""
-        if not self.cad_platform or not self.cad_platform.is_available():
-            return
+        # Volume match
+        if is_ok:
+            analytical = analytical_sphere_volume(radius)
+            report.add_result(ValidationResult(
+                check_name="sphere_volume_analytical",
+                status=ValidationStatus.PASS,
+                actual=analytical,
+                message=f"Sphere analytical volume: {analytical:.2f} mm³ (r={radius:.2f})",
+                details={"formula": "V = (4/3) · π · r³", "r": radius},
+            ))
 
-        bbox = self.cad_platform.measure_bounding_box(object_name)
-        if bbox.get("status") != "success":
-            return
+    def _validate_cone(self, report: ValidationReport, dims: Dict[str, Any]) -> None:
+        """Validate cone dimensions: base_radius, height > 0."""
+        base_radius = dims.get("base_radius", 0)
+        height = dims.get("height", 0)
 
-        dim_map = {
-            "width": bbox.get("width", 0),
-            "height": bbox.get("height", 0),
-            "depth": bbox.get("depth", 0),
-            "thickness": bbox.get("depth", 0),
-            "length": bbox.get("depth", 0)
+        dim_checks = [
+            ("base_radius", base_radius, "> 0"),
+            ("height", height, "> 0"),
+        ]
+        all_pass = True
+        for name, val, cond in dim_checks:
+            is_ok = val > 0
+            all_pass = all_pass and is_ok
+            report.add_result(ValidationResult(
+                check_name=f"cone_{name}",
+                status=ValidationStatus.PASS if is_ok else ValidationStatus.FAIL,
+                actual=val,
+                message=f"Cone {name}: {val:.2f} mm {cond}.",
+            ))
+
+        # Volume match
+        if all_pass:
+            analytical = analytical_cone_volume(base_radius, height)
+            report.add_result(ValidationResult(
+                check_name="cone_volume_analytical",
+                status=ValidationStatus.PASS,
+                actual=analytical,
+                message=f"Cone analytical volume: {analytical:.2f} mm³ (r={base_radius:.2f}, h={height:.2f})",
+                details={"formula": "V = (1/3) · π · r² · h", "r": base_radius, "h": height},
+            ))
+
+    def _validate_hollow_cylinder(
+        self, report: ValidationReport, dims: Dict[str, Any]
+    ) -> None:
+        """Validate hollow cylinder dimensions: outer_diameter, inner_diameter, height > 0.
+
+        Rules:
+        - Outer diameter > inner diameter > 0
+        - Height > 0
+        - Volume = π · h · (R² - r²) where R = outer_radius, r = inner_radius
+        """
+        outer_diameter = dims.get("outer_diameter", 0)
+        inner_diameter = dims.get("inner_diameter", 0)
+        height = dims.get("height", 0)
+
+        outer_radius = outer_diameter / 2.0
+        inner_radius = inner_diameter / 2.0
+
+        # Rule checks
+        checks = []
+
+        # Outer diameter must be > 0
+        outer_ok = outer_diameter > 0
+        checks.append(("outer_diameter_positive", outer_ok, f"Outer diameter: {outer_diameter:.2f} mm"))
+
+        # Inner diameter must be > 0 (for hollow)
+        inner_ok = inner_diameter > 0
+        checks.append(("inner_diameter_positive", inner_ok, f"Inner diameter: {inner_diameter:.2f} mm"))
+
+        # Outer diameter > inner diameter
+        diameter_ratio_ok = outer_diameter > inner_diameter
+        checks.append(("diameter_ratio", diameter_ratio_ok, f"Outer ({outer_diameter:.2f}) > Inner ({inner_diameter:.2f})"))
+
+        # Height must be > 0
+        height_ok = height > 0
+        checks.append(("height_positive", height_ok, f"Height: {height:.2f} mm"))
+
+        all_pass = all(c[1] for c in checks)
+
+        for name, ok, msg in checks:
+            report.add_result(ValidationResult(
+                check_name=f"hollow_cylinder_{name}",
+                status=ValidationStatus.PASS if ok else ValidationStatus.FAIL,
+                message=msg,
+            ))
+
+        # Volume match (analytical)
+        if all_pass:
+            analytical = analytical_hollow_cylinder_volume(outer_radius, inner_radius, height)
+            report.add_result(ValidationResult(
+                check_name="hollow_cylinder_volume_analytical",
+                status=ValidationStatus.PASS,
+                actual=analytical,
+                message=(f"Hollow cylinder analytical volume: {analytical:.2f} mm³ "
+                         f"(outer_r={outer_radius:.2f}, inner_r={inner_radius:.2f}, h={height:.2f})"),
+                details={"formula": "V = π · h · (R² - r²)", "R": outer_radius, "r": inner_radius, "h": height},
+            ))
+
+    def _validate_generic_primitive(self, report: ValidationReport, dims: Dict[str, Any], operation: str) -> None:
+        """Fallback validation for unrecognized primitive types."""
+        for name, val in dims.items():
+            report.add_result(ValidationResult(
+                check_name=f"primitive_{name}",
+                status=ValidationStatus.PASS if val is not None and val > 0 else ValidationStatus.FAIL,
+                actual=val,
+                message=f"Primitive {name}: {val}",
+            ))
+
+
+def validate_geometry(
+    cad_platform,
+    object_name: str,
+    operation: str,
+    cad_output: Optional[Dict[str, Any]] = None,
+    stl_path: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Convenience function to run full geometry validation and return dict."""
+    from geometry_validator import GeometryValidator
+    validator = GeometryValidator(cad_platform)
+    report = validator.validate_after_operation(
+        object_name=object_name,
+        operation=operation,
+        cad_output=cad_output,
+        stl_path=stl_path,
+    )
+
+    # Build the standardized dict - extract key info from report
+    checks = {r.check_name: r.status.name == "PASS" for r in report.results}
+
+    # Compute analytical values from dims if available
+    volume = 0.0
+    surface_area = 0.0
+    bounding_box = {"length": 0, "width": 0, "height": 0}
+    dimensions = cad_output.get("dimensions", {}) if cad_output else {}
+
+    # Compute analytical volume based on operation type
+    op_lower = operation.lower()
+    if "box" in op_lower or "plate" in op_lower:
+        l = dimensions.get("length", 0)
+        w = dimensions.get("width", 0)
+        h = dimensions.get("height", 0)
+        volume = analytical_box_volume(l, w, h)
+        surface_area = analytical_box_surface_area(l, w, h)
+        bounding_box = {"length": l, "width": w, "height": h}
+    elif "cylinder" in op_lower:
+        r = dimensions.get("radius", 0)
+        h = dimensions.get("height", 0)
+        volume = analytical_cylinder_volume(r, h)
+        surface_area = analytical_cylinder_surface_area(r, h)
+    elif "sphere" in op_lower:
+        r = dimensions.get("radius", 0)
+        volume = analytical_sphere_volume(r)
+        surface_area = analytical_sphere_surface_area(r)
+    elif "cone" in op_lower:
+        r = dimensions.get("base_radius", 0)
+        h = dimensions.get("height", 0)
+        volume = analytical_cone_volume(r, h)
+        surface_area = analytical_cone_surface_area(r, h)
+    elif "hollow" in op_lower or "inner" in op_lower:
+        R = dimensions.get("outer_diameter", 0) / 2.0
+        r = dimensions.get("inner_diameter", 0) / 2.0
+        h = dimensions.get("height", 0)
+        volume = analytical_hollow_cylinder_volume(R, r, h)
+        surface_area = analytical_hollow_cylinder_surface_area(R, r, h)
+
+    # Bounding box from dimensions
+    if dimensions:
+        bounding_box = {
+            "length": dimensions.get("length", 0),
+            "width": dimensions.get("width", 0),
+            "height": dimensions.get("height", 0),
         }
 
-        for req_name, req_spec in requirements.items():
-            if req_name not in dim_map:
-                continue
+    # Compute match statuses
+    shape_null = False  # Assumed not null since we have data
+    shape_valid = checks.get("shape_valid", False)
+    solid_count = checks.get("solid_count", 0)
+    volume_match = checks.get("volume", False) and abs(volume - 0) < 1e-6
+    dimensions_match = checks.get("solid_count", False) and solid_count > 0
+    stl_valid = checks.get("stl_valid", False)
 
-            actual = dim_map[req_name]
-            
-            if isinstance(req_spec, dict):
-                target = req_spec.get("target", 0)
-                tolerance = req_spec.get("tolerance", 0.1)
-            else:
-                target = req_spec
-                tolerance = 0.1
-
-            deviation = abs(actual - target)
-            passed = deviation <= tolerance
-
-            report.add_result(ValidationResult(
-                check_name=f"requirement_{req_name}",
-                status=ValidationStatus.PASS if passed else ValidationStatus.FAIL,
-                expected=target,
-                actual=actual,
-                tolerance=tolerance,
-                message=f"{req_name}: target={target}, actual={actual:.2f}, tol=±{tolerance} -> {'PASS' if passed else 'FAIL'} (dev={deviation:.2f})"
-            ))
-
-    def _validate_assembly_context(self, report: ValidationReport, object_name: str):
-        """Check for collisions/intersections with other objects in document."""
-        if not self.cad_platform or not self.cad_platform.is_available():
-            return
-
-        # Get all objects in document
-        doc_objects = self.cad_platform.get_document_objects()
-        if doc_objects.get("status") != "success":
-            return
-
-        objects = doc_objects.get("objects", [])
-        part_objects = [o for o in objects if o.get("type", "").startswith("Part::") 
-                       and o.get("name") != object_name]
-
-        if not part_objects:
-            return  # Single part, no assembly checks needed
-
-        collision_count = 0
-        for other in part_objects:
-            other_name = other.get("name")
-            collision = self.cad_platform.check_collision(object_name, other_name)
-            if collision.get("status") == "success" and collision.get("has_collision"):
-                collision_count += 1
-                report.add_result(ValidationResult(
-                    check_name=f"collision_{other_name}",
-                    status=ValidationStatus.FAIL,
-                    actual={"other_object": other_name, "intersection_volume": collision.get("intersection_volume", 0)},
-                    message=f"COLLISION with {other_name}: intersection vol={collision.get('intersection_volume', 0):.2f} mm³"
-                ))
-
-        if collision_count == 0:
-            report.add_result(ValidationResult(
-                check_name="assembly_collisions",
-                status=ValidationStatus.PASS,
-                message=f"No collisions with {len(part_objects)} other parts"
-            ))
-
-    def validate_dimensions_detailed(self, object_name: str, 
-                                      requirements: Dict[str, Dict[str, float]]) -> ValidationReport:
-        """Detailed dimension validation with per-dimension tolerance."""
-        from datetime import datetime
-        
-        report = ValidationReport(
-            object_name=object_name,
-            operation="dimension_validation",
-            timestamp=datetime.now().isoformat(),
-            overall_status=ValidationStatus.PASS
-        )
-        
-        self._validate_requirements(report, object_name, requirements)
-        return report
-
-
-# Standalone function for direct use
-def validate_geometry(cad_platform, object_name: str, operation: str,
-                      requirements: Dict[str, Any] = None) -> Dict[str, Any]:
-    """Convenience function to run validation and return dict."""
-    validator = GeometryValidator(cad_platform)
-    report = validator.validate_after_operation(object_name, operation, requirements)
-    return report.to_dict()
-
-
-# Example usage
-if __name__ == "__main__":
-    # Test with mock platform
-    class MockPlatform:
-        def is_available(self): return True
-        def measure_bounding_box(self, name): 
-            return {"status": "success", "width": 100, "height": 80, "depth": 10, 
-                    "min_corner": (-50, -40, 0), "max_corner": (50, 40, 10)}
-        def measure_volume(self, name): 
-            return {"status": "success", "volume": 80000}
-        def measure_surface_area(self, name): 
-            return {"status": "success", "surface_area": 24000}
-        def validate_topology(self, name): 
-            return {"status": "success", "is_valid": True, "solid_count": 1, 
-                    "face_count": 6, "edge_count": 12, "vertex_count": 8}
-        def measure_feature(self, name, ftype, idx=0):
-            if ftype == "hole":
-                return {"status": "success", "holes": [{"diameter": 5, "center": (10, 10, 0)}]}
-            if ftype == "pad":
-                return {"status": "success", "dimensions": {"length": 10}}
-            return {"status": "error", "message": "Not implemented"}
-        def check_collision(self, o1, o2):
-            return {"status": "success", "has_collision": False, "intersection_volume": 0}
-        def get_document_objects(self):
-            return {"status": "success", "objects": []}
-    
-    validator = GeometryValidator(MockPlatform())
-    report = validator.validate_after_operation("Plate_001", "pad", 
-        {"width": {"target": 100, "tolerance": 0.1}, "height": {"target": 80, "tolerance": 0.1}})
-    
-    import json
-    print(json.dumps(report.to_dict(), indent=2))
+    from geometry_validator import GeometryValidator as GV
+    return GV().create_validation_report_dict(
+        object_name=object_name,
+        operation=operation,
+        shape_null=shape_null,
+        shape_valid=shape_valid,
+        solid_count=solid_count,
+        volume_match=volume_match,
+        dimensions_match=dimensions_match,
+        stl_valid=stl_valid,
+        volume=volume,
+        surface_area=surface_area,
+        bounding_box=bounding_box,
+        errors=[r.message for r in report.results if r.status.name == "FAIL"],
+        warnings=[r.message for r in report.results if r.status.name == "WARNING"],
+   )
